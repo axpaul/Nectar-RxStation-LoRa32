@@ -148,7 +148,7 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
       if (length < 6) {
         errCount++;
         taskENTER_CRITICAL(&dispMux);
-        snprintf(dispStatus, sizeof(dispStatus), "RX:%d E:%d", rxCount % 1000, errCount % 1000);
+        snprintf(dispStatus, sizeof(dispStatus), "RX:%lu E:%lu", (unsigned long)(rxCount % 1000), (unsigned long)(errCount % 1000));
         strcpy(dispSsidApid, "Invalid size (<6B)");
         displayNeedsUpdate = true;
         taskEXIT_CRITICAL(&dispMux);
@@ -164,7 +164,7 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
       if (calculatedCrc != receivedCrc) {
         errCount++;
         taskENTER_CRITICAL(&dispMux);
-        snprintf(dispStatus, sizeof(dispStatus), "RX:%d E:%d", rxCount % 1000, errCount % 1000);
+        snprintf(dispStatus, sizeof(dispStatus), "RX:%lu E:%lu", (unsigned long)(rxCount % 1000), (unsigned long)(errCount % 1000));
         strcpy(dispSsidApid, "CRC Error (Soft)");
         displayNeedsUpdate = true;
         taskEXIT_CRITICAL(&dispMux);
@@ -187,7 +187,7 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
     if (length < 4) {
       errCount++;
       taskENTER_CRITICAL(&dispMux);
-      snprintf(dispStatus, sizeof(dispStatus), "RX:%d E:%d", rxCount % 1000, errCount % 1000);
+      snprintf(dispStatus, sizeof(dispStatus), "RX:%lu E:%lu", (unsigned long)(rxCount % 1000), (unsigned long)(errCount % 1000));
       strcpy(dispSsidApid, "Invalid size (<4B)");
       displayNeedsUpdate = true;
       taskEXIT_CRITICAL(&dispMux);
@@ -201,7 +201,7 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
     if (byteArr[0] != NECTAR_MAGIC) {
       errCount++;
       taskENTER_CRITICAL(&dispMux);
-      snprintf(dispStatus, sizeof(dispStatus), "RX:%d E:%d", rxCount % 1000, errCount % 1000);
+      snprintf(dispStatus, sizeof(dispStatus), "RX:%lu E:%lu", (unsigned long)(rxCount % 1000), (unsigned long)(errCount % 1000));
       strcpy(dispSsidApid, "Bad Magic Byte");
       displayNeedsUpdate = true;
       taskEXIT_CRITICAL(&dispMux);
@@ -215,7 +215,7 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
     if (byteArr[3] != (length - 4)) {
       errCount++;
       taskENTER_CRITICAL(&dispMux);
-      snprintf(dispStatus, sizeof(dispStatus), "RX:%d E:%d", rxCount % 1000, errCount % 1000);
+      snprintf(dispStatus, sizeof(dispStatus), "RX:%lu E:%lu", (unsigned long)(rxCount % 1000), (unsigned long)(errCount % 1000));
       strcpy(dispSsidApid, "Size Mismatch");
       displayNeedsUpdate = true;
       taskEXIT_CRITICAL(&dispMux);
@@ -240,9 +240,9 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
     uint32_t dispErr = errCount % 1000;
 
     if (errCount == 0) {
-      snprintf(tempStatus, sizeof(tempStatus), "RX:%d", dispRx);
+      snprintf(tempStatus, sizeof(tempStatus), "RX:%lu", (unsigned long)dispRx);
     } else {
-      snprintf(tempStatus, sizeof(tempStatus), "RX:%d E:%d", dispRx, dispErr);
+      snprintf(tempStatus, sizeof(tempStatus), "RX:%lu E:%lu", (unsigned long)dispRx, (unsigned long)dispErr);
     }
     snprintf(tempSsidApid, sizeof(tempSsidApid), "%s%d (APID:%d)", ssid_prefix, ssid_num, apid);
 
@@ -274,7 +274,7 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
     float localSnr = radio->getSNR();
     errCount++;
     taskENTER_CRITICAL(&dispMux);
-    snprintf(dispStatus, sizeof(dispStatus), "RX:%d E:%d", rxCount % 1000, errCount % 1000);
+    snprintf(dispStatus, sizeof(dispStatus), "RX:%lu E:%lu", (unsigned long)(rxCount % 1000), (unsigned long)(errCount % 1000));
     dispRssi = localRssi;
     dispSnr = localSnr;
     
@@ -290,7 +290,7 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
     float localSnr = radio->getSNR();
     errCount++;
     taskENTER_CRITICAL(&dispMux);
-    snprintf(dispStatus, sizeof(dispStatus), "RX:%d E:%d", rxCount % 1000, errCount % 1000);
+    snprintf(dispStatus, sizeof(dispStatus), "RX:%lu E:%lu", (unsigned long)(rxCount % 1000), (unsigned long)(errCount % 1000));
     dispRssi = localRssi;
     dispSnr = localSnr;
     
