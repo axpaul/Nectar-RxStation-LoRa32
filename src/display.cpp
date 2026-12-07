@@ -254,7 +254,7 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio) {
     snprintf(buf, sizeof(buf), "SF: %d  |  BW: %.1f kHz", activeConfig.spreadingFactor, activeConfig.bandwidth);
     u8g2->drawStr(0, 44, buf);
     
-    snprintf(buf, sizeof(buf), "Trackers: %d  |  %d B/s", activeTrackersCount, dataRateBps);
+    snprintf(buf, sizeof(buf), "Trackers: %lu  |  %lu B/s", (unsigned long)activeTrackersCount, (unsigned long)dataRateBps);
     u8g2->drawStr(0, 58, buf);
   }
 

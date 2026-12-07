@@ -16,6 +16,11 @@
 #define FW_VERSION "1.6.2"
 
 #include <Arduino.h>
+#if __has_include(<esp_mac.h>)
+#include <esp_mac.h>
+#else
+#include <esp_system.h>
+#endif
 #include <SPI.h>
 #include <Wire.h>
 #include <SD.h>
