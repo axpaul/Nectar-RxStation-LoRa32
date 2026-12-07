@@ -289,7 +289,7 @@
           <div id="wasp-warning-banner" class="wasp-warning-banner hidden" role="alert" aria-live="polite">
             <span id="wasp-warning-text">⚠️ APID 63 requis pour le décodage WASP</span>
           </div>
-          <div class="stat-grid stat-grid-3">
+          <div class="stat-grid stat-grid-3 stat-grid--fill">
             <div class="stat-box">
               <span class="stat-val" id="wasp-alt">--</span>
               <span class="stat-lbl" data-i18n="wasp_alt">ALTITUDE (M)</span>
@@ -331,7 +331,9 @@
       </section>
 
       <section class="card wasp-map-panel col-span-6">
-        <h2 class="card-title" data-i18n="wasp_map_title">🗺️ Position GPS Live</h2>
+        <div class="card-header">
+          <h2 class="card-title" data-i18n="wasp_map_title">🗺️ Position GPS Live</h2>
+        </div>
         <div class="card-content">
           <div id="wasp-map" class="map-canvas"></div>
         </div>
