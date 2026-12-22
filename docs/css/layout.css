@@ -172,12 +172,9 @@
 
   .form-grid,
   .form-grid-3,
+  .button-group-row,
   .button-group-grid {
     grid-template-columns: 1fr;
-  }
-
-  .button-group-row {
-    flex-direction: column;
   }
 
   .stat-grid-3 {
