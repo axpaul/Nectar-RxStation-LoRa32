@@ -11,6 +11,8 @@
 #include "header.h"
 #include <Preferences.h>
 
+SemaphoreHandle_t sdMutex = NULL;
+
 
 
 /**
@@ -118,8 +120,17 @@ void checkSDCardSpace() {
  * La trame est écrite en hexadécimal continu rapide grâce à une table statique,
  * ce qui évite les conversions lentes basées sur 'sprintf'.
  */
-void writeFrameToFile(const char* filepath, const uint8_t* frame, size_t length, float rssi, float snr, const char* ssid_str, uint8_t apid) {
+void writeFrameToFile(const char* filepath, const uint8_t* frame, size_t length, float rssi, float snr, const char* ssid_str, uint8_t apid, uint32_t timestamp) {
   static uint32_t logPacketCount = 0;
+  if (filepath == nullptr || frame == nullptr || ssid_str == nullptr) {
+    return;
+  }
+
+  // Timeout court pour ne jamais bloquer la télémétrie temps réel si AT+DUMP utilise la carte SD
+  if (sdMutex != NULL && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+    return;
+  }
+
   logPacketCount++;
 
   File log = SD.open(filepath, FILE_APPEND);
@@ -128,9 +139,14 @@ void writeFrameToFile(const char* filepath, const uint8_t* frame, size_t length,
     log.print(logPacketCount);
     log.print(",");
 
-    // 2. Horodatage (HH:MM:SS) depuis l'horloge RTC
+    // 2. Horodatage (HH:MM:SS) dérivé du timestamp capturé au moment de la réception
+    uint32_t secOfDay = timestamp % 86400UL;
+    uint32_t hh = secOfDay / 3600UL;
+    uint32_t mm = (secOfDay % 3600UL) / 60UL;
+    uint32_t ss = secOfDay % 60UL;
     char timeStr[16];
-    snprintf(timeStr, sizeof(timeStr), "%02d:%02d:%02d", rtc.getHour(true), rtc.getMinute(), rtc.getSecond());
+    snprintf(timeStr, sizeof(timeStr), "%02lu:%02lu:%02lu",
+             (unsigned long)hh, (unsigned long)mm, (unsigned long)ss);
     log.print(timeStr);
     log.print(",");
 
@@ -150,35 +166,40 @@ void writeFrameToFile(const char* filepath, const uint8_t* frame, size_t length,
     log.print(apid);
     log.print(",");
 
-    // 6. Charge utile brute convertie en Hexadécimal continu (sans sprintf)
+    // 6. Charge utile brute convertie en Hexadécimal continu (static protégé par sdMutex)
     static const char hexChars[] = "0123456789ABCDEF";
-    char hexBuffer[MAX_FRAME_SIZE * 2 + 1];
-    for (size_t i = 0; i < length; i++) {
+    static char hexBuffer[MAX_FRAME_SIZE * 2 + 1];
+    size_t safeLen = (length > MAX_FRAME_SIZE) ? MAX_FRAME_SIZE : length;
+    for (size_t i = 0; i < safeLen; i++) {
       hexBuffer[i * 2] = hexChars[(frame[i] >> 4) & 0x0F];
       hexBuffer[i * 2 + 1] = hexChars[frame[i] & 0x0F];
     }
-    hexBuffer[length * 2] = '\0';
+    hexBuffer[safeLen * 2] = '\0';
     log.println(hexBuffer);
 
     log.close();
   } else {
-    Serial.println("[SD] Error: Failed to open log file. SD card marked as OFFLINE.");
+    serialLogLocked("[SD] Error: Failed to open log file. SD card marked as OFFLINE.\n");
     *SDCard = false;
+  }
+
+  if (sdMutex != NULL) {
+    xSemaphoreGive(sdMutex);
   }
 }
 
 /**
  * @brief Récupère les configurations LoRa enregistrées en mémoire non-volatile (NVS).
- * 
+ *
  * Si aucune configuration personnalisée n'est stockée, applique les valeurs
  * par défaut issues de la bande native de la carte de développement.
  */
 void loadLoRaConfig() {
   Preferences prefs;
-  
+
   // Ouvre le namespace "loracfg" en mode lecture seule pour plus de sécurité
   prefs.begin("loracfg", true);
-  
+
   // Lecture ou application des valeurs par défaut si non trouvées
   activeConfig.frequency = prefs.getFloat("freq", DEFAULT_FREQUENCY);
   activeConfig.spreadingFactor = prefs.getUChar("sf", DEFAULT_SF);
@@ -190,11 +211,11 @@ void loadLoRaConfig() {
   if (activeConfig.txPower < TX_POWER_MIN || activeConfig.txPower > TX_POWER_MAX) {
     activeConfig.txPower = DEFAULT_TX_POWER;
   }
-  
+
   prefs.end(); // Fermeture propre de la NVS
-  
-  Serial.printf("[CONFIG] Loaded from NVS: Freq=%.3f MHz, SF=%d, BW=%.1f kHz, CRC=%s (Mode=%s), FMT=%d, PWR=%d dBm\n", 
-                activeConfig.frequency, activeConfig.spreadingFactor, activeConfig.bandwidth, 
+
+  Serial.printf("[CONFIG] Loaded from NVS: Freq=%.3f MHz, SF=%d, BW=%.1f kHz, CRC=%s (Mode=%s), FMT=%d, PWR=%d dBm\n",
+                activeConfig.frequency, activeConfig.spreadingFactor, activeConfig.bandwidth,
                 activeConfig.crcEnable ? "ON" : "OFF", activeConfig.crcMode ? "IBM" : "CCITT",
                 activeConfig.activeFrameFormat, activeConfig.txPower);
 }
@@ -203,20 +224,21 @@ void loadLoRaConfig() {
  * @brief Enregistre définitivement la configuration radio actuelle dans la NVS.
  */
 void saveLoRaConfig() {
+  LoRaConfig cfg = getActiveConfigSnapshot();
   Preferences prefs;
   prefs.begin("loracfg", false);
-  
-  prefs.putFloat("freq", activeConfig.frequency);
-  prefs.putUChar("sf", activeConfig.spreadingFactor);
-  prefs.putFloat("bw", activeConfig.bandwidth);
-  prefs.putBool("crc", activeConfig.crcEnable);
-  prefs.putBool("crcMode", activeConfig.crcMode);
-  prefs.putUChar("fmt", activeConfig.activeFrameFormat);
-  prefs.putChar("txPwr", activeConfig.txPower);
-  
+
+  prefs.putFloat("freq", cfg.frequency);
+  prefs.putUChar("sf", cfg.spreadingFactor);
+  prefs.putFloat("bw", cfg.bandwidth);
+  prefs.putBool("crc", cfg.crcEnable);
+  prefs.putBool("crcMode", cfg.crcMode);
+  prefs.putUChar("fmt", cfg.activeFrameFormat);
+  prefs.putChar("txPwr", cfg.txPower);
+
   prefs.end();
-  
-  Serial.println("[CONFIG] Saved current config to NVS.");
+
+  serialLogLocked("[CONFIG] Saved current config to NVS.\n");
 }
 
 /**

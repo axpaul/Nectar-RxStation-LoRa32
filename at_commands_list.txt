@@ -32,8 +32,9 @@ AT+FMT=<0-3>        : Définit le format de trame série (0=Sans GSFLAG, 1=0x3F,
 
 3. ÉMISSION DE TÉLÉCOMMANDES (NECTAR-TC-1)
 --------------------------------------------------------------------------------
-AT+SEND=<hex>       : Émet une trame binaire / télécommande NECTAR-TC-1 en hexadécimal
-                      sur le lien LoRa (1 à 255 octets, ex: AT+SEND=EB90810A0101008D88).
+AT+SEND=<hex>       : Enfile une trame binaire / télécommande NECTAR-TC-1 en hexadécimal
+                      pour émission LoRa asynchrone via vTxTelecommandTask (1 à 255 octets,
+                      ex: AT+SEND=EB90810A0101008D88).
 AT+TX?              : Renvoie le nombre cumulé de trames / télécommandes émises.
 
 4. RÉSILIENCE ET STOCKAGE (CARTE SD & NVS)
