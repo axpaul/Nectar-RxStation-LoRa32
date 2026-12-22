@@ -101,7 +101,7 @@ export class SignalChartsView {
     }
     el.textContent = history.length === 1
       ? history[0].time
-      : `${history[0].time} ➔ ${history[history.length - 1].time}`;
+      : `${history[0].time} → ${history[history.length - 1].time}`;
   }
 
   /**
@@ -112,30 +112,34 @@ export class SignalChartsView {
     const chartFill = document.getElementById(fillId);
     if (!chartLine || !chartFill) return;
 
-    const width = 300;
-    const height = 100;
+    const padX = 2;
+    const padTop = 8;
+    const padBottom = 8;
+    const width = 400 - padX * 2;
+    const plotHeight = 120 - padTop - padBottom;
+    const baseline = 120 - padBottom;
     const count = history.length;
 
     if (count === 0) {
       chartLine.setAttribute('d', '');
-      chartFill.setAttribute('d', 'M 0 100 L 300 100 Z');
+      chartFill.setAttribute('d', `M ${padX} ${baseline} L ${padX + width} ${baseline} Z`);
       return;
     }
 
     let dLine = '';
-    let dFill = 'M 0 100';
+    let dFill = `M ${padX} ${baseline}`;
 
     for (let i = 0; i < count; i++) {
       const clamped = Math.max(minVal, Math.min(maxVal, history[i].value));
       const ratio = (clamped - minVal) / (maxVal - minVal);
-      const x = (i / (this.maxPoints - 1)) * width;
-      const y = height - ratio * height;
-      dLine += i === 0 ? `M ${x} ${y}` : ` L ${x} ${y}`;
-      dFill += ` L ${x} ${y}`;
+      const x = padX + (i / (this.maxPoints - 1)) * width;
+      const y = baseline - ratio * plotHeight;
+      dLine += i === 0 ? `M ${x.toFixed(1)} ${y.toFixed(1)}` : ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
+      dFill += ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
     }
 
-    const lastX = ((count - 1) / (this.maxPoints - 1)) * width;
-    dFill += ` L ${lastX} 100 Z`;
+    const lastX = padX + ((count - 1) / (this.maxPoints - 1)) * width;
+    dFill += ` L ${lastX.toFixed(1)} ${baseline} Z`;
 
     chartLine.setAttribute('d', dLine);
     chartFill.setAttribute('d', dFill);

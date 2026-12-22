@@ -14,7 +14,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 
 * Les commandes sont insensibles à la casse (ex: `at+freq?` et `AT+FREQ?` sont identiques).
 * Chaque commande se termine par un retour chariot (`\r` ou `\n`).
-* La longueur maximale d'une commande est de **63 caractères**. Au-delà, un message `ERROR: Command too long` est retourné pour des raisons de sécurité de débordement mémoire.
+* La longueur maximale d'une commande est de **539 caractères** (permettant l'encapsulation hexadécimale d'une trame LoRa jusqu'à 255 octets via `AT+SEND=`). Au-delà, un message `ERROR: Command too long (max 539 chars)` est retourné pour des raisons de sécurité mémoire.
 
 ---
 
@@ -22,9 +22,10 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 
 1. [Système et Diagnostic](#1-système-et-diagnostic)
 2. [Configuration Physique de la Radio](#2-configuration-physique-de-la-radio)
-3. [Résilience et Stockage](#3-résilience-et-stockage)
-4. [Mesures de Signal](#4-mesures-de-signal)
-5. [Gestion des Erreurs](#5-gestion-des-erreurs)
+3. [Émission de Télécommandes (NECTAR-TC-1)](#3-émission-de-télécommandes-nectar-tc-1)
+4. [Résilience et Stockage](#4-résilience-et-stockage)
+5. [Mesures de Signal](#5-mesures-de-signal)
+6. [Gestion des Erreurs](#6-gestion-des-erreurs)
 
 ---
 
@@ -46,7 +47,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 *   **Rôle** : Affiche un rapport complet de diagnostic de l'état actuel de la station.
 *   **Informations affichées** : 
     *   Version du firmware et bande native.
-    *   Paramètres LoRa actifs (Fréquence, SF, BW, CRC).
+    *   Paramètres LoRa actifs (Fréquence, SF, BW, Puissance TX, CRC) et compteur de trames émises (`TX Frames Sent`).
     *   Statut matériel de la carte SD et du Bluetooth.
     *   Taille de pile libre (**Stack High Water Mark**) de chaque tâche FreeRTOS (`vRadioRxTask`, `vPeripheralTask`, `vIOProcessingTask`).
 *   **Format de réponse** : Un récapitulatif multiligne, terminé par `OK`.
@@ -84,6 +85,15 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 *   **Contraintes** : Valeur positive supérieure à **0** (généralement 125.0, 250.0, ou 500.0).
 *   **Format de réponse** : `OK` ou `ERROR: Bandwidth must be greater than 0`.
 
+### `AT+PWR?`
+*   **Rôle** : Interroge la puissance d'émission LoRa active (en dBm) utilisée lors des envois de télécommandes.
+*   **Format de réponse** : `+PWR: <dBm>` (ex: `+PWR: 17`) suivi de `OK`.
+
+### `AT+PWR=<2-17>`
+*   **Rôle** : Définit la puissance d'émission LoRa du SX1276 (en dBm, sur PA_BOOST).
+*   **Contraintes** : Valeur entière comprise entre **2** et **17** dBm (défaut : `17`). Persistée par `AT+SAVE`.
+*   **Format de réponse** : `OK` ou `ERROR: TX power must be between 2 and 17 dBm`.
+
 ### `AT+CRC?`
 *   **Rôle** : Interroge le statut du CRC matériel LoRa.
 *   **Format de réponse** : `+CRC: <status>,<mode>` (ex: `+CRC: 1,0`) suivi de `OK`.
@@ -102,7 +112,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 ### `AT+FMT=<format>`
 *   **Rôle** : Modifie le format de trame série émis en direct sur USB et Bluetooth.
 *   **Arguments** :
-    *   `0` : **Sans GSFLAG (Historique v1.3.1)** -> MAGIC (1B) | Id_mission (2B) | Size (1B) | Payload (NB) | CRC16 (2B) | \n.
+    *   `0` : **Sans GSFLAG (Historique v1.3.1)** -> MAGIC (1B) | Id_mission (2B) | Size (1B) | Payload (NB) | CRC16 (2B).
     *   `1` : **Avec GSFLAG complet** -> gs_flag = `0x3F` : RSSI + SNR + Timestamp.
     *   `2` : **Avec GSFLAG par défaut** -> gs_flag = `0x03` : RSSI + SNR uniquement.
     *   `3` : **Avec GSFLAG vide** -> gs_flag = `0x00` : aucune métadonnée.
@@ -110,7 +120,27 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 
 ---
 
-## 3. Résilience et Stockage
+## 3. Émission de Télécommandes (NECTAR-TC-1)
+
+### `AT+SEND=<hex>`
+*   **Rôle** : Décode une trame hexadécimale (typiquement une télécommande binaire **NECTAR-TC-1** issue du routeur NECTAR-MC ou de la console web) et l'émet immédiatement en LoRa via le SX1276 en half-duplex, puis repasse automatiquement en écoute RX continue.
+*   **Format NECTAR-TC-1 attendu par les cartes bord** :
+    `EB 90 | ID (2B LE: SSID<<6 | adresse) | SEQ (1B) | CODE (1B) | LEN (1B) | PARAMS (LEN B) | CRC16-CCITT (2B LE)`
+*   **Exemple** (`PING` vers `FX42`, carte adresse `1`, `SEQ=1`, `CODE=1`) :
+    ```text
+    AT+SEND=EB90810A0101008D88
+    ```
+*   **Transparence** : Les octets décodés sont émis tels quels (sans altération du CRC NECTAR-TC), garantissant la compatibilité avec le mode **EXPERT** de NECTAR-MC (trames brutes ou tests `BAD_CRC`). Les espaces dans la chaîne hexadécimale et les minuscules/majuscules sont tolérés.
+*   **Contraintes** : 1 à 255 octets (nombre pair de caractères hexadécimaux).
+*   **Format de réponse** : `OK` en cas d'émission réussie, ou `ERROR: ...`.
+
+### `AT+TX?`
+*   **Rôle** : Renvoie le nombre cumulé de trames / télécommandes émises depuis le démarrage de la station.
+*   **Format de réponse** : `+TX: <nombre>` (ex: `+TX: 3`) suivi de `OK`.
+
+---
+
+## 4. Résilience et Stockage
 
 ### `AT+TIME?`
 *   **Rôle** : Interroge l'heure RTC de la station sous forme de Timestamp Unix Epoch.
@@ -143,7 +173,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 *   **Remarque** : Si le fichier n'existe pas, retourne `ERROR: File not found`.
 
 ### `AT+SAVE`
-*   **Rôle** : Persiste la configuration LoRa active (Freq, SF, BW, CRC) dans la mémoire non-volatile NVS de l'ESP32. Elle sera rechargée automatiquement à chaque démarrage.
+*   **Rôle** : Persiste la configuration LoRa active (Freq, SF, BW, PWR, CRC, FMT) dans la mémoire non-volatile NVS de l'ESP32. Elle sera rechargée automatiquement à chaque démarrage.
 *   **Format de réponse** : `OK`.
 
 ### `AT+RESET`
@@ -152,7 +182,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 
 ---
 
-## 4. Mesures de Signal
+## 5. Mesures de Signal
 
 ### `AT+RSSI?`
 *   **Rôle** : Renvoie l'indicateur de force de signal reçu (RSSI) en dBm du tout dernier paquet LoRa reçu.
@@ -172,7 +202,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 
 ---
 
-## 5. Gestion des Erreurs
+## 6. Gestion des Erreurs
 
 Lorsqu'une commande n'a pas pu être traitée, le récepteur retourne un message structuré commençant par `ERROR: ` :
 
@@ -182,6 +212,12 @@ Lorsqu'une commande n'a pas pu être traitée, le récepteur retourne un message
 | `ERROR: Out of limits [<min> - <max>] MHz` | La fréquence demandée sort de la bande native de l'ESP32. |
 | `ERROR: SF must be between 6 and 12` | Le Spreading Factor fourni est hors de la plage physique [6-12]. |
 | `ERROR: Bandwidth must be greater than 0` | La bande passante doit être strictement positive. |
-| `ERROR: Command too long (max 63 chars)` | La ligne d'entrée dépasse la capacité sécurisée du buffer de traitement. |
+| `ERROR: TX power must be between 2 and 17 dBm` | La puissance d'émission demandée sort de la plage autorisée [2-17] dBm. |
+| `ERROR: Empty hex payload` | `AT+SEND=` reçu sans aucun octet hexadécimal. |
+| `ERROR: Invalid hex character` | `AT+SEND=` contient un caractère non hexadécimal (hors `0-9`, `A-F`, `a-f`, espaces). |
+| `ERROR: Odd number of hex digits` | `AT+SEND=` contient un nombre impair de chiffres hexadécimaux. |
+| `ERROR: Payload too large (max 255 bytes)` | La trame décodée dépasse la limite LoRa de 255 octets. |
+| `ERROR: TX failed (<code>)` | Échec matériel ou RadioLib lors de la transmission sur le SX1276. |
+| `ERROR: Command too long (max 539 chars)` | La ligne d'entrée dépasse la capacité sécurisée du buffer de traitement. |
 | `ERROR: File not found` | Le fichier demandé via `AT+DUMP` n'existe pas sur la carte SD. |
 | `ERROR: SD card offline` | Impossible d'accéder à la liste ou au fichier car la carte SD est absente ou défectueuse. |

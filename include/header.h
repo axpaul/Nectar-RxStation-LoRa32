@@ -74,6 +74,12 @@ extern BluetoothSerial SerialBT;
 // ============================================================================
 #define MAX_FRAME_SIZE              255
 #define NECTAR_MAGIC                0xEB
+#define NECTAR_TC_SYNC0             0xEB
+#define NECTAR_TC_SYNC1             0x90
+#define AT_CMD_BUF_SIZE             540
+#define TX_POWER_MIN                2
+#define TX_POWER_MAX                17
+#define DEFAULT_TX_POWER            17
 
 // Détermination de la bande radio native
 #ifndef LORA_BAND_NATIVE
@@ -108,6 +114,7 @@ struct LoRaConfig {
   bool crcEnable;
   bool crcMode; // false = CCITT, true = IBM
   uint8_t activeFrameFormat; // Format de trame série (0: Sans GSFLAG, 1: GS 0x3F, 2: GS 0x03, 3: GS 0x00)
+  int8_t txPower; // Puissance d'émission LoRa en dBm (2 à 17 dBm) pour les télécommandes
 };
 
 // Structure encapsulant un paquet reçu et ses métadonnées pour transfert inter-cœur
@@ -146,6 +153,7 @@ extern TaskHandle_t xPeripheralTaskHandle;
 extern unsigned long lastTrackerPacketTime[256];
 extern uint32_t bytesReceivedThisSecond;
 extern uint32_t errCount;
+extern uint32_t txCount;
 
 // ============================================================================
 // Prototypes de fonctions
@@ -180,12 +188,14 @@ void resetLoRaConfig();
 // Gestion du module radio SX1276
 void RadioSettings(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276 *radio);
 size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRssi, float *outSnr);
+int RadioTransmit(SX1276 *radio, const uint8_t *data, size_t len);
 void RadioStartListen(SX1276 *radio);
 void IRAM_ATTR setFlag(void);
 
 // Protocoles et communication NectarMC
 uint16_t calculate_crc16(const uint8_t *data, size_t len);
 void sendNectarFrame(const uint8_t *header_bytes, const uint8_t *payload, size_t len, int8_t rssi, int8_t snr);
+int parseHexPayload(const char *hexStr, uint8_t *outBuf, size_t maxLen);
 
 // Commandes de configuration AT (Série / Bluetooth)
 void checkSerialCommands(SX1276 *radio);

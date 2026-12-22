@@ -186,13 +186,17 @@ void loadLoRaConfig() {
   activeConfig.crcEnable = prefs.getBool("crc", true);
   activeConfig.crcMode = prefs.getBool("crcMode", false);
   activeConfig.activeFrameFormat = prefs.getUChar("fmt", DEFAULT_FRAME_FORMAT);
+  activeConfig.txPower = prefs.getChar("txPwr", DEFAULT_TX_POWER);
+  if (activeConfig.txPower < TX_POWER_MIN || activeConfig.txPower > TX_POWER_MAX) {
+    activeConfig.txPower = DEFAULT_TX_POWER;
+  }
   
   prefs.end(); // Fermeture propre de la NVS
   
-  Serial.printf("[CONFIG] Loaded from NVS: Freq=%.3f MHz, SF=%d, BW=%.1f kHz, CRC=%s (Mode=%s), FMT=%d\n", 
+  Serial.printf("[CONFIG] Loaded from NVS: Freq=%.3f MHz, SF=%d, BW=%.1f kHz, CRC=%s (Mode=%s), FMT=%d, PWR=%d dBm\n", 
                 activeConfig.frequency, activeConfig.spreadingFactor, activeConfig.bandwidth, 
                 activeConfig.crcEnable ? "ON" : "OFF", activeConfig.crcMode ? "IBM" : "CCITT",
-                activeConfig.activeFrameFormat);
+                activeConfig.activeFrameFormat, activeConfig.txPower);
 }
 
 /**
@@ -208,6 +212,7 @@ void saveLoRaConfig() {
   prefs.putBool("crc", activeConfig.crcEnable);
   prefs.putBool("crcMode", activeConfig.crcMode);
   prefs.putUChar("fmt", activeConfig.activeFrameFormat);
+  prefs.putChar("txPwr", activeConfig.txPower);
   
   prefs.end();
   

@@ -9,13 +9,69 @@
  */
 
 #include "header.h"
+#include <strings.h>
+
+/**
+ * @brief Convertit un caractère hexadécimal ASCII en quartet (0-15), ou -1 si invalide.
+ */
+static int hexNibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return -1;
+}
+
+/**
+ * @brief Décode une chaîne hexadécimale (espaces tolérés) en tableau d'octets.
+ * @param hexStr Chaîne hexadécimale source (ex: "EB90810A0101008D88").
+ * @param outBuf Tampon de destination.
+ * @param maxLen Capacité maximale de outBuf en octets.
+ * @return Nombre d'octets décodés (>0), 0 si vide, -1 caractère invalide,
+ *         -2 nombre impair de quartets, -3 dépassement de maxLen.
+ */
+int parseHexPayload(const char *hexStr, uint8_t *outBuf, size_t maxLen) {
+  if (hexStr == nullptr || outBuf == nullptr) {
+    return -1;
+  }
+
+  size_t outLen = 0;
+  int highNibble = -1;
+
+  for (const char *p = hexStr; *p != '\0'; ++p) {
+    char c = *p;
+    if (c == ' ' || c == '\t') {
+      continue;
+    }
+
+    int nib = hexNibble(c);
+    if (nib < 0) {
+      return -1;
+    }
+
+    if (highNibble < 0) {
+      highNibble = nib;
+    } else {
+      if (outLen >= maxLen) {
+        return -3;
+      }
+      outBuf[outLen++] = (uint8_t)((highNibble << 4) | nib);
+      highNibble = -1;
+    }
+  }
+
+  if (highNibble >= 0) {
+    return -2;
+  }
+
+  return (int)outLen;
+}
 
 /**
  * @brief Écoute et accumule les commandes série sur l'USB et le Bluetooth.
  * @param radio Pointeur vers le module radio SX1276.
  */
 void checkSerialCommands(SX1276 *radio) {
-  static char serialBuf[64];
+  static char serialBuf[AT_CMD_BUF_SIZE];
   static size_t serialIdx = 0;
   
   // Lecture des commandes sur le port USB
@@ -32,14 +88,14 @@ void checkSerialCommands(SX1276 *radio) {
     } else {
       // Commande trop longue : vider le buffer et signaler l'erreur
       serialIdx = 0;
-      Serial.println("ERROR: Command too long (max 63 chars)");
+      Serial.printf("ERROR: Command too long (max %u chars)\n", (unsigned)(AT_CMD_BUF_SIZE - 1));
       // Consommer le reste de la ligne
       while (Serial.available() > 0 && Serial.peek() != '\n' && Serial.peek() != '\r') { Serial.read(); }
     }
   }
 
 #if ENABLE_BLUETOOTH
-  static char btBuf[64];
+  static char btBuf[AT_CMD_BUF_SIZE];
   static size_t btIdx = 0;
   
   // Lecture des commandes sur le port Bluetooth SPP
@@ -56,7 +112,7 @@ void checkSerialCommands(SX1276 *radio) {
     } else {
       // Commande trop longue : vider le buffer et signaler l'erreur
       btIdx = 0;
-      SerialBT.println("ERROR: Command too long (max 63 chars)");
+      SerialBT.printf("ERROR: Command too long (max %u chars)\n", (unsigned)(AT_CMD_BUF_SIZE - 1));
       while (SerialBT.available() > 0 && SerialBT.peek() != '\n' && SerialBT.peek() != '\r') { SerialBT.read(); }
     }
   }
@@ -70,13 +126,73 @@ void checkSerialCommands(SX1276 *radio) {
  * @param radio Pointeur vers le module radio SX1276.
  */
 void handleConfigCommand(const char* cmd, Stream& responseStream, SX1276 *radio) {
-  // Ignorer silencieusement si la commande ne commence pas par "AT"
-  if (strncmp(cmd, "AT", 2) != 0) {
+  // Ignorer silencieusement si la commande ne commence pas par "AT" (insensible à la casse)
+  if (strncasecmp(cmd, "AT", 2) != 0) {
     return;
   }
 
   // AT
-  if (strcmp(cmd, "AT") == 0) {
+  if (strcasecmp(cmd, "AT") == 0) {
+    responseStream.println("OK");
+    return;
+  }
+
+  // AT+SEND=<hex> : Émission d'une trame binaire / télécommande NECTAR-TC-1 sur le lien LoRa
+  if (strncasecmp(cmd, "AT+SEND=", 8) == 0) {
+    static uint8_t txBuf[MAX_FRAME_SIZE];
+    int parsedLen = parseHexPayload(cmd + 8, txBuf, MAX_FRAME_SIZE);
+    if (parsedLen == 0) {
+      responseStream.println("ERROR: Empty hex payload");
+      return;
+    } else if (parsedLen == -1) {
+      responseStream.println("ERROR: Invalid hex character");
+      return;
+    } else if (parsedLen == -2) {
+      responseStream.println("ERROR: Odd number of hex digits");
+      return;
+    } else if (parsedLen == -3) {
+      responseStream.printf("ERROR: Payload too large (max %d bytes)\n", MAX_FRAME_SIZE);
+      return;
+    }
+
+    int state = RadioTransmit(radio, txBuf, (size_t)parsedLen);
+    if (state == RADIOLIB_ERR_NONE) {
+      responseStream.println("OK");
+    } else {
+      responseStream.printf("ERROR: TX failed (%d)\n", state);
+    }
+    return;
+  }
+
+  // AT+PWR=<2-17> ou AT+PWR? : Puissance d'émission LoRa en dBm
+  if (strncasecmp(cmd, "AT+PWR=", 7) == 0) {
+    int val = atoi(cmd + 7);
+    if (val >= TX_POWER_MIN && val <= TX_POWER_MAX) {
+      activeConfig.txPower = (int8_t)val;
+      int state = RADIOLIB_ERR_UNKNOWN;
+      if (xSemaphoreTake(radioMutex, portMAX_DELAY) == pdTRUE) {
+        state = radio->setOutputPower(activeConfig.txPower);
+        radio->startReceive();
+        xSemaphoreGive(radioMutex);
+      }
+      if (state == RADIOLIB_ERR_NONE) {
+        responseStream.println("OK");
+      } else {
+        responseStream.printf("ERROR: %d\n", state);
+      }
+    } else {
+      responseStream.printf("ERROR: TX power must be between %d and %d dBm\n", TX_POWER_MIN, TX_POWER_MAX);
+    }
+    return;
+  } else if (strcasecmp(cmd, "AT+PWR?") == 0) {
+    responseStream.printf("+PWR: %d\n", activeConfig.txPower);
+    responseStream.println("OK");
+    return;
+  }
+
+  // AT+TX? : Nombre cumulé de trames / télécommandes émises
+  if (strcasecmp(cmd, "AT+TX?") == 0) {
+    responseStream.printf("+TX: %lu\n", (unsigned long)txCount);
     responseStream.println("OK");
     return;
   }
@@ -243,6 +359,8 @@ void handleConfigCommand(const char* cmd, Stream& responseStream, SX1276 *radio)
     responseStream.printf("Frequency (Active): %.3f MHz\n", activeConfig.frequency);
     responseStream.printf("Spreading Factor  : %d\n", activeConfig.spreadingFactor);
     responseStream.printf("Bandwidth         : %.1f kHz\n", activeConfig.bandwidth);
+    responseStream.printf("TX Power          : %d dBm\n", activeConfig.txPower);
+    responseStream.printf("TX Frames Sent    : %lu\n", (unsigned long)txCount);
     if (activeConfig.crcEnable) {
       responseStream.printf("Hardware CRC      : ON (%s)\n", activeConfig.crcMode ? "IBM" : "CCITT");
     } else {
@@ -297,10 +415,14 @@ void handleConfigCommand(const char* cmd, Stream& responseStream, SX1276 *radio)
     responseStream.println("AT+SF?         : Get active Spreading Factor");
     responseStream.println("AT+BW=<khz>    : Set active Bandwidth");
     responseStream.println("AT+BW?         : Get active Bandwidth");
+    responseStream.println("AT+PWR=<2-17>  : Set TX output power in dBm");
+    responseStream.println("AT+PWR?        : Get active TX output power");
     responseStream.println("AT+CRC=<0|1>   : Set Hardware CRC (0=OFF, 1=ON)");
     responseStream.println("AT+CRC?        : Get Hardware CRC status");
     responseStream.println("AT+FMT=<0-3>   : Set output format (0=No GSFLAG, 1=GS 0x3F, 2=GS 0x03, 3=GS 0x00)");
     responseStream.println("AT+FMT?        : Get active output format");
+    responseStream.println("AT+SEND=<hex>  : Transmit raw/NECTAR-TC-1 hex frame over LoRa");
+    responseStream.println("AT+TX?         : Get transmitted telecommand/frame count");
     responseStream.println("AT+TIME=<epoch>: Set RTC time (Unix Epoch)");
     responseStream.println("AT+TIME?       : Get RTC time (Unix Epoch)");
     responseStream.println("AT+RSSI?       : Get last received packet RSSI");

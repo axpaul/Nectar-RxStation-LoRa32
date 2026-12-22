@@ -97,24 +97,24 @@ export class TelemetryTableView {
       tr.innerHTML = '';
 
       const tdName = this.createCell('tracker-cell');
-      const badgeName = document.createElement('span');
-      badgeName.className = 'badge connected';
-      badgeName.textContent = tracker.name;
-      tdName.appendChild(badgeName);
+      const codeName = document.createElement('span');
+      codeName.className = 'code-id';
+      codeName.textContent = tracker.name;
+      tdName.appendChild(codeName);
 
       const tdType = this.createCell('tracker-cell', translateFn(tracker.typeLabelKey));
       const tdApid = this.createCell('tracker-cell cell-mono', String(tracker.lastApid));
-      const tdCount = this.createCell('tracker-cell cell-bold', String(tracker.packetCount));
+      const tdCount = this.createCell('tracker-cell cell-mono cell-strong', String(tracker.packetCount));
       const tdLast = this.createCell('tracker-cell cell-mono', new Date(tracker.lastSeen).toLocaleTimeString());
 
       const tdStatus = this.createCell('tracker-cell');
-      const badgeStatus = document.createElement('span');
-      badgeStatus.className = tracker.isLost ? 'badge disconnected' : 'badge connected';
-      badgeStatus.textContent = tracker.isLost ? translateFn('status_lost') : translateFn('status_active');
-      tdStatus.appendChild(badgeStatus);
+      const statusEl = document.createElement('span');
+      statusEl.className = tracker.isLost ? 'inline-status inline-status--off' : 'inline-status inline-status--ok';
+      statusEl.textContent = tracker.isLost ? translateFn('status_lost') : translateFn('status_active');
+      tdStatus.appendChild(statusEl);
 
       const tdSignal = this.createCell(
-        'tracker-cell tracker-cell-signal',
+        'tracker-cell cell-mono',
         `${tracker.lastRssi} dBm / ${tracker.lastSnr} dB`
       );
 
@@ -162,10 +162,10 @@ export class TelemetryTableView {
     const tdTime = this.createCell('cell-mono', frame.timestamp);
 
     const tdTracker = document.createElement('td');
-    const badge = document.createElement('span');
-    badge.className = 'badge connected';
-    badge.textContent = frame.tracker;
-    tdTracker.appendChild(badge);
+    const codeSpan = document.createElement('span');
+    codeSpan.className = 'code-id';
+    codeSpan.textContent = frame.tracker;
+    tdTracker.appendChild(codeSpan);
 
     const tdApid = this.createCell('cell-mono', String(frame.apid));
     const tdSize = this.createCell('cell-mono', `${frame.size} ${translateFn('unit_bytes')}`);
@@ -175,7 +175,7 @@ export class TelemetryTableView {
     const tdCrc = document.createElement('td');
     const crcSpan = document.createElement('span');
     crcSpan.className = 'cell-crc-ok';
-    crcSpan.textContent = `✔ ${frame.crcHex}`;
+    crcSpan.textContent = frame.crcHex;
     tdCrc.appendChild(crcSpan);
 
     const tdPayload = this.createCell('cell-payload', frame.payload);

@@ -41,6 +41,104 @@ export function calculateCRC16(data, length = data.length) {
 }
 
 /**
+ * Parses a hexadecimal string (whitespace tolerated) into a Uint8Array.
+ * @param {string} hexStr
+ * @returns {Uint8Array}
+ */
+export function hexToBytes(hexStr) {
+  const cleaned = String(hexStr ?? '').replace(/\s+/g, '');
+  if (cleaned.length === 0) return new Uint8Array(0);
+  if (cleaned.length % 2 !== 0) {
+    throw new Error('odd_hex_length');
+  }
+  if (!/^[0-9a-fA-F]+$/.test(cleaned)) {
+    throw new Error('invalid_hex_chars');
+  }
+  const bytes = new Uint8Array(cleaned.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * Encodes a NECTAR-TC-1 telecommand frame (SYNC EB 90 | ID LE | SEQ | CODE | LEN | PARAMS | CRC16 LE).
+ * @param {Object} options
+ * @param {number} options.ssidType Mission type (0=FX, 1=MF, 2=BALLOON, 3=OTHER).
+ * @param {number} options.ssidNum Mission number (0-255).
+ * @param {number} options.boardAddress Target board address (0-63).
+ * @param {number} options.seq Sequence number (1-255).
+ * @param {number} options.code Command code from mission catalog (0-255).
+ * @param {string|Uint8Array} [options.params=''] Optional raw parameter bytes or hex string.
+ * @returns {Object} Encoded frame bytes, hex strings, AT+SEND command, and fields.
+ */
+export function encodeNectarTcFrame({ ssidType, ssidNum, boardAddress, seq, code, params = '' }) {
+  const typeInt = Number(ssidType);
+  const numInt = Number(ssidNum);
+  const addrInt = Number(boardAddress);
+  const seqInt = Number(seq);
+  const codeInt = Number(code);
+
+  if (!Number.isInteger(typeInt) || typeInt < 0 || typeInt > 3) {
+    throw new Error('invalid_ssid_type');
+  }
+  if (!Number.isInteger(numInt) || numInt < 0 || numInt > 255) {
+    throw new Error('invalid_ssid_num');
+  }
+  if (!Number.isInteger(addrInt) || addrInt < 0 || addrInt > 63) {
+    throw new Error('invalid_board_address');
+  }
+  if (!Number.isInteger(seqInt) || seqInt < 1 || seqInt > 255) {
+    throw new Error('invalid_seq');
+  }
+  if (!Number.isInteger(codeInt) || codeInt < 0 || codeInt > 255) {
+    throw new Error('invalid_code');
+  }
+
+  const paramBytes = params instanceof Uint8Array ? params : hexToBytes(params);
+  if (paramBytes.length > 246) {
+    throw new Error('params_too_long');
+  }
+
+  const ssid = ((typeInt & 0x03) << 8) | (numInt & 0xFF);
+  const idWord = ((ssid & 0x3FF) << 6) | (addrInt & 0x3F);
+
+  const totalLen = 9 + paramBytes.length;
+  const frame = new Uint8Array(totalLen);
+  frame[0] = 0xEB;
+  frame[1] = 0x90;
+  frame[2] = idWord & 0xFF;
+  frame[3] = (idWord >> 8) & 0xFF;
+  frame[4] = seqInt & 0xFF;
+  frame[5] = codeInt & 0xFF;
+  frame[6] = paramBytes.length & 0xFF;
+  frame.set(paramBytes, 7);
+
+  const crc = calculateCRC16(frame, 7 + paramBytes.length);
+  frame[7 + paramBytes.length] = crc & 0xFF;
+  frame[8 + paramBytes.length] = (crc >> 8) & 0xFF;
+
+  const hex = bytesToHex(frame);
+  const hexSpaced = bytesToHex(frame, ' ');
+  const missionMeta = MISSION_TYPES[typeInt] || MISSION_TYPES[3];
+
+  return {
+    bytes: frame,
+    hex,
+    hexSpaced,
+    atCommand: `AT+SEND=${hex}`,
+    ssid,
+    missionLabel: `${missionMeta.prefix}${numInt}`,
+    idWord,
+    seq: seqInt,
+    code: codeInt,
+    paramsLength: paramBytes.length,
+    crc,
+    totalLength: totalLen
+  };
+}
+
+/**
  * Decodes a single aligned NectarMC binary frame.
  * @param {Uint8Array|number[]} frame
  * @param {Object} [options]

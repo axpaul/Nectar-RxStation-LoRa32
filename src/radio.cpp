@@ -23,6 +23,7 @@ QueueHandle_t rxQueue = NULL;
 char dispStatus[32] = "RX:0";
 static uint32_t rxCount = 0;
 uint32_t errCount = 0;
+uint32_t txCount = 0;
 char dispSsidApid[32] = "No Frame";
 float dispRssi = 0.0;
 float dispSnr = 0.0;
@@ -71,7 +72,7 @@ void RadioSettings(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276 *radio) {
   int state = radio->begin(activeConfig.frequency);
 
   if (state == RADIOLIB_ERR_NONE) {
-    radio->setOutputPower(17);
+    radio->setOutputPower(activeConfig.txPower);
     radio->setBandwidth(activeConfig.bandwidth);
     radio->setCurrentLimit(120);
     radio->setSpreadingFactor(activeConfig.spreadingFactor);
@@ -301,6 +302,49 @@ size_t RadioReceive(SX1276 *radio, uint8_t* byteArr, size_t maxLen, float *outRs
     RadioStartListen(radio);
     return 0;
   }
+}
+
+/**
+ * @brief Émet une trame binaire brute sur le lien LoRa (ex: télécommande NECTAR-TC-1).
+ * @param radio Pointeur vers le composant SX1276.
+ * @param data Pointeur vers les octets bruts à émettre.
+ * @param len Longueur de la trame en octets (1 à MAX_FRAME_SIZE).
+ * @return RADIOLIB_ERR_NONE en cas de succès, ou le code d'erreur RadioLib.
+ *
+ * Prend le mutex radio, suspend proprement l'interruption DIO0 de réception pendant
+ * l'émission bloquante (half-duplex), puis réarme l'écoute RX continue.
+ */
+int RadioTransmit(SX1276 *radio, const uint8_t *data, size_t len) {
+  if (radio == nullptr || data == nullptr || len == 0) {
+    return RADIOLIB_ERR_UNKNOWN;
+  }
+  if (len > MAX_FRAME_SIZE) {
+    return RADIOLIB_ERR_PACKET_TOO_LONG;
+  }
+
+  int state = RADIOLIB_ERR_UNKNOWN;
+  if (xSemaphoreTake(radioMutex, portMAX_DELAY) == pdTRUE) {
+    // Suspendre la capture ISR RX : DIO0 bascule en TX_DONE pendant transmit()
+    enableInterrupt = false;
+    radio->clearDio0Action();
+    radio->standby();
+
+    state = radio->transmit(const_cast<uint8_t*>(data), len);
+
+    // Réarmer l'interruption RX DIO0 et reprendre l'écoute continue
+    radio->setDio0Action(setFlag, RISING);
+    RadioStartListen(radio);
+    xSemaphoreGive(radioMutex);
+  }
+
+  if (state == RADIOLIB_ERR_NONE) {
+    taskENTER_CRITICAL(&dispMux);
+    txCount++;
+    displayNeedsUpdate = true;
+    taskEXIT_CRITICAL(&dispMux);
+  }
+
+  return state;
 }
 
 /**

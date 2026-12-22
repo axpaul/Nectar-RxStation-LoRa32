@@ -20,13 +20,23 @@ AT+SF?              : Interroge le Spreading Factor.
 AT+SF=<val>         : Modifie le Spreading Factor (de 6 à 12) (ex: AT+SF=8).
 AT+BW?              : Interroge la bande passante (BW).
 AT+BW=<val>         : Modifie la bande passante en kHz (ex: AT+BW=250.0).
+AT+PWR?             : Interroge la puissance d'émission LoRa active (en dBm).
+AT+PWR=<2-17>       : Modifie la puissance d'émission LoRa (2 à 17 dBm, défaut 17).
 AT+CRC?             : Interroge le statut du CRC matériel.
 AT+CRC=<0|1>[,0|1]  : Active/désactive le CRC et définit le mode (ex: AT+CRC=1,0).
                       Arguments :
                       - Premier paramètre (requis)  : 0 = désactivé, 1 = activé.
                       - Second paramètre (optionnel) : 0 = mode CCITT, 1 = mode IBM.
+AT+FMT?             : Interroge le format de trame série actif (0 à 3).
+AT+FMT=<0-3>        : Définit le format de trame série (0=Sans GSFLAG, 1=0x3F, 2=0x03, 3=0x00).
 
-3. RÉSILIENCE ET STOCKAGE (CARTE SD & NVS)
+3. ÉMISSION DE TÉLÉCOMMANDES (NECTAR-TC-1)
+--------------------------------------------------------------------------------
+AT+SEND=<hex>       : Émet une trame binaire / télécommande NECTAR-TC-1 en hexadécimal
+                      sur le lien LoRa (1 à 255 octets, ex: AT+SEND=EB90810A0101008D88).
+AT+TX?              : Renvoie le nombre cumulé de trames / télécommandes émises.
+
+4. RÉSILIENCE ET STOCKAGE (CARTE SD & NVS)
 --------------------------------------------------------------------------------
 AT+TIME?            : Interroge l'heure RTC sous forme de Timestamp Unix Epoch.
 AT+TIME=<epoch>     : Met à jour l'heure RTC de la station (Timestamp Unix Epoch).
@@ -35,7 +45,7 @@ AT+DUMP=<file>      : Affiche/télécharge l'intégralité d'un fichier CSV (ex:
 AT+SAVE             : Enregistre la configuration LoRa active en mémoire non-volatile NVS.
 AT+RESET            : Réinitialise aux paramètres d'usine par défaut et redémarre.
 
-4. PARAMÈTRES DE QUALITÉ DE SIGNAL
+5. PARAMÈTRES DE QUALITÉ DE SIGNAL
 --------------------------------------------------------------------------------
 AT+RSSI?            : Renvoie le RSSI en dBm de la dernière trame reçue.
 AT+SNR?             : Renvoie le SNR en dB de la dernière trame reçue.

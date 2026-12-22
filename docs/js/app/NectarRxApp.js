@@ -1,6 +1,6 @@
 /**
  * @file NectarRxApp.js
- * @brief Main orchestrator for RocketStation-LoRa32 (RX) ground console.
+ * @brief Main orchestrator for Nectar RX Station (LoRa32) web control console.
  */
 
 import { I18nManager } from '../core/I18nManager.js';
@@ -16,9 +16,11 @@ import { SignalChartsView } from './SignalChartsView.js';
 import { TelemetryTableView } from './TelemetryTableView.js';
 import { WaspCockpitView } from './WaspCockpitView.js';
 import { SdLogsManager } from './SdLogsManager.js';
+import { TelecommandView } from './TelecommandView.js';
 
 const STORAGE_KEYS = {
   lang: 'nectar_lang',
+  theme: 'nectar_theme',
   trackers: 'nectar_trackers_state',
   waspData: 'nectar_wasp_data',
   activeWasp: 'nectar_active_wasp_tracker'
@@ -28,6 +30,10 @@ const AT_COMMANDS_HELP = [
   { cmd: 'AT', descKey: 'at_desc_at' },
   { cmd: 'AT+HELP', descKey: 'at_desc_help' },
   { cmd: 'AT+INFO', descKey: 'at_desc_info' },
+  { cmd: 'AT+SEND=', descKey: 'at_desc_send' },
+  { cmd: 'AT+TX?', descKey: 'at_desc_tx_get' },
+  { cmd: 'AT+PWR?', descKey: 'at_desc_pwr_get' },
+  { cmd: 'AT+PWR=', descKey: 'at_desc_pwr_set' },
   { cmd: 'AT+FREQ?', descKey: 'at_desc_freq_get' },
   { cmd: 'AT+FREQ=', descKey: 'at_desc_freq_set' },
   { cmd: 'AT+SF?', descKey: 'at_desc_sf_get' },
@@ -65,7 +71,9 @@ class NectarRxApp {
     this.waspCockpit = null;
     this.terminal = null;
     this.sdLogs = null;
+    this.telecommand = null;
 
+    this.theme = 'light';
     this.packetIndex = 0;
     this.crcErrorsCount = 0;
     this.bytesCountThisSecond = 0;
@@ -82,6 +90,7 @@ class NectarRxApp {
    */
   init() {
     this.cacheDom();
+    this.initTheme();
 
     this.charts = new SignalChartsView({ maxPoints: 30 });
     this.tables = new TelemetryTableView();
@@ -102,13 +111,23 @@ class NectarRxApp {
       onLog: (msg, type) => this.terminal.log(msg, type),
       translate: (key, rep) => this.i18n.t(key, rep)
     });
+    this.telecommand = new TelecommandView({
+      onSend: (atCommand) => {
+        this.serial.sendLine(atCommand);
+        this.updateStatusBar();
+      },
+      translate: (key, rep) => this.i18n.t(key, rep)
+    });
 
     this.bindModuleEvents();
     this.bindDomEvents();
 
     this.i18n.init();
+    this.updateThemeButton();
     this.terminal.renderHelperCommands(AT_COMMANDS_HELP, (k) => this.i18n.t(k));
+    this.telecommand.refreshPreview();
     this.updateFlashTexts();
+    this.updateStatusBar();
 
     setInterval(() => this.tickThroughput(), 1000);
     setInterval(() => this.checkTrackersTimeout(), 2000);
@@ -121,6 +140,7 @@ class NectarRxApp {
    */
   cacheDom() {
     this.dom = {
+      btnTheme: document.getElementById('btn-theme'),
       btnConnect: document.getElementById('btn-connect'),
       btnDisconnect: document.getElementById('btn-disconnect'),
       lblPortName: document.getElementById('lbl-port-name'),
@@ -131,6 +151,7 @@ class NectarRxApp {
       inputFreq: document.getElementById('input-freq'),
       selectSf: document.getElementById('select-sf'),
       selectBw: document.getElementById('select-bw'),
+      selectTxPower: document.getElementById('select-tx-power'),
       selectCrc: document.getElementById('select-crc'),
       btnReadCfg: document.getElementById('btn-read-cfg'),
       btnWriteCfg: document.getElementById('btn-write-cfg'),
@@ -156,8 +177,49 @@ class NectarRxApp {
       btnExportTelemetry: document.getElementById('btn-export-telemetry'),
       btnClearTrackers: document.getElementById('btn-clear-trackers'),
       btnListSd: document.getElementById('btn-list-sd'),
-      chkVoiceAlerts: document.getElementById('chk-voice-alerts')
+      chkVoiceAlerts: document.getElementById('chk-voice-alerts'),
+
+      statusBarLink: document.getElementById('statusbar-link'),
+      statusBarMeta: document.getElementById('statusbar-meta')
     };
+  }
+
+  /**
+   * Initializes light/dark theme (light by default, following NECTAR-MC).
+   * @private
+   */
+  initTheme() {
+    const saved = this.storage.getString(STORAGE_KEYS.theme, '');
+    const initial = saved === 'dark' || saved === 'light'
+      ? saved
+      : (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+    this.setTheme(initial, false);
+  }
+
+  /**
+   * Applies and optionally persists the UI theme.
+   * @param {'light'|'dark'} theme
+   * @param {boolean} [persist=true]
+   */
+  setTheme(theme, persist = true) {
+    this.theme = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = this.theme;
+    if (persist) {
+      this.storage.setString(STORAGE_KEYS.theme, this.theme);
+    }
+    this.updateThemeButton();
+  }
+
+  /**
+   * @private
+   */
+  updateThemeButton() {
+    if (!this.dom.btnTheme) return;
+    const isDark = this.theme === 'dark';
+    this.dom.btnTheme.textContent = isDark
+      ? this.i18n.t('theme_switch_light')
+      : this.i18n.t('theme_switch_dark');
+    this.dom.btnTheme.setAttribute('aria-pressed', String(isDark));
   }
 
   /**
@@ -188,7 +250,7 @@ class NectarRxApp {
     this.parser.addEventListener('crc-error', (e) => {
       this.crcErrorsCount++;
       this.charts.setCounts(this.packetIndex, this.crcErrorsCount);
-      this.terminal.log(`[ERREUR DECODAGE] Trame rejetée : ${e.detail.message}`, 'sys-err');
+      this.terminal.log(`[CRC] ${e.detail.message}`, 'sys-err');
     });
 
     window.addEventListener('lang-changed', () => this.onLanguageChanged());
@@ -198,14 +260,19 @@ class NectarRxApp {
    * @private
    */
   bindDomEvents() {
+    this.dom.btnTheme?.addEventListener('click', () => {
+      this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+    });
+
     this.dom.btnConnect?.addEventListener('click', () => this.handleConnect());
     this.dom.btnDisconnect?.addEventListener('click', () => this.serial.disconnect());
     this.dom.selectFwVersion?.addEventListener('change', () => {
       this.parser.setMode(this.dom.selectFwVersion.value);
+      this.updateStatusBar();
     });
 
     this.dom.btnReadCfg?.addEventListener('click', () => {
-      ['AT+FREQ?', 'AT+SF?', 'AT+BW?', 'AT+CRC?'].forEach((cmd) => this.serial.sendLine(cmd));
+      ['AT+FREQ?', 'AT+SF?', 'AT+BW?', 'AT+PWR?', 'AT+CRC?', 'AT+TX?'].forEach((cmd) => this.serial.sendLine(cmd));
     });
 
     this.dom.btnWriteCfg?.addEventListener('click', () => this.handleWriteRadioConfig());
@@ -254,7 +321,9 @@ class NectarRxApp {
         this.serial.sendLine('AT+FREQ?');
         this.serial.sendLine('AT+SF?');
         this.serial.sendLine('AT+BW?');
+        this.serial.sendLine('AT+PWR?');
         this.serial.sendLine('AT+CRC?');
+        this.serial.sendLine('AT+TX?');
       }, 6000);
     } catch (err) {
       if (err.message === 'unsupported') {
@@ -273,6 +342,7 @@ class NectarRxApp {
     }
     if (this.dom.selectSf) this.serial.sendLine(`AT+SF=${this.dom.selectSf.value}`);
     if (this.dom.selectBw) this.serial.sendLine(`AT+BW=${this.dom.selectBw.value}`);
+    if (this.dom.selectTxPower) this.serial.sendLine(`AT+PWR=${this.dom.selectTxPower.value}`);
     if (this.dom.selectCrc) this.serial.sendLine(`AT+CRC=${this.dom.selectCrc.value}`);
   }
 
@@ -289,6 +359,7 @@ class NectarRxApp {
     this.charts.reset();
     this.tables.renderFrames([], (k, r) => this.i18n.t(k, r));
     this.storage.clearFrames();
+    this.updateStatusBar();
   }
 
   /**
@@ -436,6 +507,7 @@ class NectarRxApp {
           this.waspCockpit.render(this.waspTrackersData[this.activeWaspTrackerName], this.i18n.getLang());
         }
       }
+      this.updateStatusBar();
     } catch (err) {
       console.error('Session restore failed:', err);
     }
@@ -512,6 +584,7 @@ class NectarRxApp {
     }
 
     this.tables.renderTrackers(this.activeTrackers, (k, r) => this.i18n.t(k, r));
+    this.updateStatusBar();
   }
 
   /**
@@ -612,9 +685,22 @@ class NectarRxApp {
     } else if (line.startsWith('+BW:')) {
       const val = parseFloat(line.split(':')[1]);
       if (this.dom.selectBw && !Number.isNaN(val)) this.dom.selectBw.value = String(val);
-    } else if (line.startsWith('+CRC:')) {
+    } else if (line.startsWith('+PWR:')) {
       const val = parseInt(line.split(':')[1], 10);
-      if (this.dom.selectCrc && !Number.isNaN(val)) this.dom.selectCrc.value = String(val);
+      if (this.dom.selectTxPower && !Number.isNaN(val)) this.dom.selectTxPower.value = String(val);
+    } else if (line.startsWith('+CRC:')) {
+      const raw = line.split(':')[1]?.trim() || '';
+      if (this.dom.selectCrc && raw) {
+        if (raw.startsWith('0')) this.dom.selectCrc.value = '0';
+        else if (raw === '1,1') this.dom.selectCrc.value = '1,1';
+        else this.dom.selectCrc.value = '1,0';
+      }
+    } else if (line.startsWith('+TX:')) {
+      const val = parseInt(line.split(':')[1], 10);
+      if (!Number.isNaN(val)) {
+        this.telecommand.setTxCount(val);
+        this.updateStatusBar();
+      }
     }
   }
 
@@ -622,11 +708,14 @@ class NectarRxApp {
    * @private
    */
   onLanguageChanged() {
+    this.updateThemeButton();
     this.updateConnectionUI(this.serial.isConnected, this.currentPortName);
     this.tables.renderFrames(this.allReceivedFrames, (k, r) => this.i18n.t(k, r));
     this.tables.renderTrackers(this.activeTrackers, (k, r) => this.i18n.t(k, r));
     this.terminal.renderHelperCommands(AT_COMMANDS_HELP, (k) => this.i18n.t(k));
+    this.telecommand.refreshPreview();
     this.updateFlashTexts();
+    this.updateStatusBar();
     if (this.activeWaspTrackerName && this.waspTrackersData[this.activeWaspTrackerName]) {
       this.waspCockpit.render(this.waspTrackersData[this.activeWaspTrackerName], this.i18n.getLang());
     }
@@ -642,7 +731,7 @@ class NectarRxApp {
       this.dom.connBadge.textContent = connected
         ? this.i18n.t('badge_connected')
         : this.i18n.t('badge_disconnected');
-      this.dom.connBadge.className = connected ? 'badge connected' : 'badge disconnected';
+      this.dom.connBadge.className = connected ? 'status-pill status-pill--ok' : 'status-pill status-pill--off';
     }
     if (this.dom.lblPortName) {
       this.dom.lblPortName.textContent = connected
@@ -659,6 +748,7 @@ class NectarRxApp {
       this.dom.inputFreq,
       this.dom.selectSf,
       this.dom.selectBw,
+      this.dom.selectTxPower,
       this.dom.selectCrc,
       this.dom.btnReadCfg,
       this.dom.btnWriteCfg,
@@ -668,6 +758,26 @@ class NectarRxApp {
     ].forEach((el) => this.setDisabled(el, configDisabled));
 
     this.terminal.setEnabled(connected);
+    this.telecommand.setEnabled(connected);
+    this.updateStatusBar();
+  }
+
+  /**
+   * Updates the NECTAR-MC style bottom status bar.
+   * @private
+   */
+  updateStatusBar() {
+    if (this.dom.statusBarLink) {
+      const state = this.serial.isConnected
+        ? `${this.i18n.t('badge_connected')} · ${this.currentPortName}`
+        : this.i18n.t('badge_disconnected');
+      this.dom.statusBarLink.textContent = state;
+    }
+    if (this.dom.statusBarMeta) {
+      const fmt = this.dom.selectFwVersion?.value === '1.3.1' ? 'v1.3.1' : 'GS-Flag';
+      const tx = this.telecommand ? this.telecommand.txCount : 0;
+      this.dom.statusBarMeta.textContent = `FW v1.6.2 · ${fmt} · RX ${this.packetIndex} · TX ${tx}`;
+    }
   }
 
   /**
@@ -681,13 +791,13 @@ class NectarRxApp {
     const descEl = document.querySelector('[data-i18n="flash_desc"]');
     if (descEl) {
       descEl.innerHTML = lang === 'fr'
-        ? `Flashez directement la version <strong>${verStr}</strong> depuis votre navigateur par port USB.`
-        : `Flash version <strong>${verStr}</strong> directly from your browser via USB port.`;
+        ? `Flashez le firmware <strong>${verStr}</strong> directement par USB depuis le navigateur.`
+        : `Flash firmware <strong>${verStr}</strong> directly over USB from your browser.`;
     }
     if (this.dom.btnFlash) {
       this.dom.btnFlash.textContent = lang === 'fr'
         ? `Flasher la carte (${verStr})`
-        : `Flash Board (${verStr})`;
+        : `Flash board (${verStr})`;
     }
   }
 

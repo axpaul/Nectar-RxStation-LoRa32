@@ -241,6 +241,61 @@ void test_task_stacks_high_water_mark() {
     TEST_ASSERT_TRUE_MESSAGE(periWaterMark * 4 > 400, "TestPeriTask stack is critically low!");
 }
 
+// Helper identique à src/at_commands.cpp pour tester le parsing hexadécimal AT+SEND
+static int test_hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int test_parse_hex_payload(const char *hexStr, uint8_t *outBuf, size_t maxLen) {
+    if (hexStr == nullptr || outBuf == nullptr) return -1;
+    size_t outLen = 0;
+    int highNibble = -1;
+    for (const char *p = hexStr; *p != '\0'; ++p) {
+        char c = *p;
+        if (c == ' ' || c == '\t') continue;
+        int nib = test_hex_nibble(c);
+        if (nib < 0) return -1;
+        if (highNibble < 0) {
+            highNibble = nib;
+        } else {
+            if (outLen >= maxLen) return -3;
+            outBuf[outLen++] = (uint8_t)((highNibble << 4) | nib);
+            highNibble = -1;
+        }
+    }
+    if (highNibble >= 0) return -2;
+    return (int)outLen;
+}
+
+// Vecteurs officiels NECTAR-TC-1 (FX42) : PING et CAM_RECORD(300)
+void test_nectar_tc_vectors_and_hex_parser() {
+    uint8_t buf[32];
+
+    // 1. PING -> FX42 (SSID=42), carte SEQ (adresse=1), SEQ=1, CODE=1, LEN=0
+    int lenPing = test_parse_hex_payload("EB90810A0101008D88", buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_INT(9, lenPing);
+    TEST_ASSERT_EQUAL_HEX8(0xEB, buf[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x90, buf[1]);
+    uint16_t crcPing = calculate_crc16(buf, 7);
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)(buf[7] | (buf[8] << 8)), crcPing);
+
+    // 2. CAM_RECORD(300) avec espaces et minuscules -> FX42, carte CAM (2), SEQ=1, CODE=64
+    int lenCam = test_parse_hex_payload("eb 90 82 0a 01 40 02 01 2c 01 aa", buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_INT(11, lenCam);
+    uint16_t crcCam = calculate_crc16(buf, 9);
+    TEST_ASSERT_EQUAL_HEX16(0xAA01, crcCam);
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)(buf[9] | (buf[10] << 8)), crcCam);
+
+    // 3. Cas d'erreur du parseur hexadécimal
+    TEST_ASSERT_EQUAL_INT(0, test_parse_hex_payload("   ", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(-1, test_parse_hex_payload("EB90ZZ", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(-2, test_parse_hex_payload("EB908", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(-3, test_parse_hex_payload("01020304", buf, 3));
+}
+
 void setup() {
     delay(2000);
     UNITY_BEGIN();
@@ -255,6 +310,7 @@ void setup() {
     RUN_TEST(test_bytes_to_hex_conversion);
     RUN_TEST(test_nectarmc_strict_validation);
     RUN_TEST(test_nectarmc_ssid_apid_decoding);
+    RUN_TEST(test_nectar_tc_vectors_and_hex_parser);
     
     // Suite Tension & Mathématiques
     RUN_TEST(test_convert_adc_to_voltage);

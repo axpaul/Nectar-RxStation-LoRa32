@@ -126,16 +126,16 @@ export class WaspCockpitView {
         this.banner.classList.remove('hidden');
         if (data.errorType === 'apid_invalid') {
           this.bannerText.textContent = lang === 'fr'
-            ? `⚠️ APID 63 requis pour le décodage WASP (actuel : APID ${data.apid})`
-            : `⚠️ APID 63 required for WASP decoding (current: APID ${data.apid})`;
+            ? `APID 63 requis pour le décodage WASP (actuel : APID ${data.apid})`
+            : `APID 63 required for WASP decoding (current: APID ${data.apid})`;
         } else if (data.errorType === 'size_invalid') {
           this.bannerText.textContent = lang === 'fr'
-            ? `⚠️ Taille de trame incorrecte (${data.invalidSize} octets au lieu de 29)`
-            : `⚠️ Incorrect frame size (${data.invalidSize} bytes instead of 29)`;
+            ? `Taille de trame incorrecte (${data.invalidSize} octets au lieu de 29)`
+            : `Incorrect frame size (${data.invalidSize} bytes instead of 29)`;
         } else {
           this.bannerText.textContent = lang === 'fr'
-            ? `⚠️ Échec décodage : ${data.decodeError}`
-            : `⚠️ Decode failed: ${data.decodeError}`;
+            ? `Échec décodage : ${data.decodeError}`
+            : `Decode failed: ${data.decodeError}`;
         }
       }
 
@@ -144,7 +144,10 @@ export class WaspCockpitView {
       if (this.fields.cog) this.fields.cog.textContent = '--';
       if (this.fields.lat) this.fields.lat.textContent = '--';
       if (this.fields.lon) this.fields.lon.textContent = '--';
-      if (this.fields.sats) this.fields.sats.textContent = '--';
+      if (this.fields.sats) {
+        this.fields.sats.textContent = '--';
+        this.fields.sats.classList.remove('stat-val--ok', 'stat-val--err');
+      }
       if (this.fields.temp) this.fields.temp.textContent = '--';
       if (this.fields.vbat) this.fields.vbat.textContent = '--';
       if (this.fields.signal) this.fields.signal.textContent = `${data.rssi} / ${data.snr}`;
@@ -157,7 +160,12 @@ export class WaspCockpitView {
     if (this.fields.cog) this.fields.cog.textContent = `${data.cog.toFixed(1)}°`;
     if (this.fields.lat) this.fields.lat.textContent = data.lat.toFixed(5);
     if (this.fields.lon) this.fields.lon.textContent = data.lon.toFixed(5);
-    if (this.fields.sats) this.fields.sats.textContent = `${data.gpsFix ? '🟢 ' : '🔴 '}${data.numSats}`;
+    if (this.fields.sats) {
+      const fixLabel = data.gpsFix ? 'Fix' : (lang === 'fr' ? 'Sans fix' : 'No fix');
+      this.fields.sats.textContent = `${data.numSats} (${fixLabel})`;
+      this.fields.sats.classList.toggle('stat-val--ok', Boolean(data.gpsFix));
+      this.fields.sats.classList.toggle('stat-val--err', !data.gpsFix);
+    }
     if (this.fields.temp) this.fields.temp.textContent = `${data.temp.toFixed(2)} °C`;
     if (this.fields.vbat) this.fields.vbat.textContent = `${data.vbat.toFixed(2)} V`;
     if (this.fields.signal) this.fields.signal.textContent = `${data.rssi} / ${data.snr}`;
