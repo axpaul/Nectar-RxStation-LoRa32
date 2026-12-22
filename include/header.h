@@ -16,10 +16,11 @@
 #define FW_VERSION "1.6.2"
 
 #include <Arduino.h>
+#include <esp_system.h>
+#include <esp_task_wdt.h>
+#include <esp_idf_version.h>
 #if __has_include(<esp_mac.h>)
 #include <esp_mac.h>
-#else
-#include <esp_system.h>
 #endif
 #include <SPI.h>
 #include <Wire.h>
@@ -87,6 +88,10 @@ extern BluetoothSerial SerialBT;
 #define TX_TIMEOUT_MIN_MS           2000UL
 #define TX_TIMEOUT_MAX_MS           15000UL
 #define TX_TIMEOUT_MARGIN_MS        1500UL
+
+// Paramètres du Watchdog matériel FreeRTOS (TWDT)
+#define TWDT_TIMEOUT_S              10U
+#define TASK_WDT_HEARTBEAT_MS       2000UL
 
 // Détermination de la bande radio native
 #ifndef LORA_BAND_NATIVE
@@ -209,6 +214,13 @@ static inline const char* getSsidPrefix(uint8_t type) {
 
 float readBatteryVoltage();
 LoRaConfig getActiveConfigSnapshot();
+
+// Watchdog matériel FreeRTOS (TWDT) et diagnostic de redémarrage
+const char* getResetReasonString(esp_reset_reason_t reason);
+esp_reset_reason_t getBootResetReason();
+bool initHardwareWatchdog(uint32_t timeoutSec);
+bool isHardwareWatchdogEnabled();
+void feedTaskWatchdog();
 
 // Gestion de l'affichage OLED
 void ScreenText(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2);

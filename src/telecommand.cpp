@@ -80,8 +80,14 @@ void vTxTelecommandTask(void *pvParameters) {
   SX1276 *radio = static_cast<SX1276 *>(pvParameters);
   TelecommandRequest req;
 
+  if (isHardwareWatchdogEnabled()) {
+    esp_task_wdt_add(NULL);
+  }
+
   for (;;) {
-    if (xQueueReceive(txQueue, &req, portMAX_DELAY) != pdTRUE) {
+    feedTaskWatchdog();
+
+    if (xQueueReceive(txQueue, &req, pdMS_TO_TICKS(TASK_WDT_HEARTBEAT_MS)) != pdTRUE) {
       continue;
     }
 
@@ -92,12 +98,19 @@ void vTxTelecommandTask(void *pvParameters) {
 
     int state = RADIOLIB_ERR_NONE;
     for (uint8_t attempt = 0; attempt < req.repeatCount; ++attempt) {
+      feedTaskWatchdog();
       state = RadioTransmit(radio, req.data, req.length);
       if (state != RADIOLIB_ERR_NONE) {
         break;
       }
       if ((attempt + 1) < req.repeatCount && req.repeatIntervalMs > 0) {
-        vTaskDelay(pdMS_TO_TICKS(req.repeatIntervalMs));
+        uint32_t remainingMs = req.repeatIntervalMs;
+        while (remainingMs > 0) {
+          uint32_t sliceMs = (remainingMs > TASK_WDT_HEARTBEAT_MS) ? TASK_WDT_HEARTBEAT_MS : remainingMs;
+          vTaskDelay(pdMS_TO_TICKS(sliceMs));
+          feedTaskWatchdog();
+          remainingMs -= sliceMs;
+        }
       }
     }
 

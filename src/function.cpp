@@ -13,6 +13,80 @@
 
 SemaphoreHandle_t sdMutex = NULL;
 
+static bool s_twdtEnabled = false;
+static esp_reset_reason_t s_bootResetReason = ESP_RST_UNKNOWN;
+static bool s_bootResetReasonCached = false;
+
+/**
+ * @brief Convertit un code esp_reset_reason_t en chaîne lisible.
+ */
+const char* getResetReasonString(esp_reset_reason_t reason) {
+  switch (reason) {
+    case ESP_RST_POWERON:   return "POWERON";
+    case ESP_RST_EXT:       return "EXT_PIN";
+    case ESP_RST_SW:        return "SW_RESET";
+    case ESP_RST_PANIC:     return "PANIC";
+    case ESP_RST_INT_WDT:   return "INT_WDT";
+    case ESP_RST_TASK_WDT:  return "TASK_WDT";
+    case ESP_RST_WDT:       return "OTHER_WDT";
+    case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+    case ESP_RST_BROWNOUT:  return "BROWNOUT";
+    case ESP_RST_SDIO:      return "SDIO";
+    default:                return "UNKNOWN";
+  }
+}
+
+/**
+ * @brief Retourne (et met en cache) la raison du dernier redémarrage de l'ESP32.
+ */
+esp_reset_reason_t getBootResetReason() {
+  if (!s_bootResetReasonCached) {
+    s_bootResetReason = esp_reset_reason();
+    s_bootResetReasonCached = true;
+  }
+  return s_bootResetReason;
+}
+
+/**
+ * @brief Initialise ou reconfigure le Task Watchdog Timer (TWDT) matériel.
+ * @param timeoutSec Délai maximal en secondes avant panic/reboot.
+ * @return true si le TWDT est actif, false en cas d'erreur.
+ */
+bool initHardwareWatchdog(uint32_t timeoutSec) {
+  esp_err_t err = ESP_FAIL;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+  esp_task_wdt_config_t wdtCfg = {
+    .timeout_ms = timeoutSec * 1000U,
+    .idle_core_mask = (1U << 0), // Conserve la surveillance de IDLE0
+    .trigger_panic = true
+  };
+  err = esp_task_wdt_reconfigure(&wdtCfg);
+  if (err == ESP_ERR_INVALID_STATE) {
+    err = esp_task_wdt_init(&wdtCfg);
+  }
+#else
+  err = esp_task_wdt_init(timeoutSec, true);
+#endif
+  s_twdtEnabled = (err == ESP_OK);
+  return s_twdtEnabled;
+}
+
+/**
+ * @brief Indique si le TWDT matériel a été configuré avec succès.
+ */
+bool isHardwareWatchdogEnabled() {
+  return s_twdtEnabled;
+}
+
+/**
+ * @brief Réinitialise le TWDT pour la tâche appelante si elle y est abonnée.
+ */
+void feedTaskWatchdog() {
+  if (s_twdtEnabled && esp_task_wdt_status(NULL) == ESP_OK) {
+    esp_task_wdt_reset();
+  }
+}
+
 
 
 /**

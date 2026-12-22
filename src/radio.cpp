@@ -329,7 +329,9 @@ int RadioTransmit(SX1276 *radio, const uint8_t *data, size_t len) {
   }
 
   int state = RADIOLIB_ERR_TX_TIMEOUT;
+  feedTaskWatchdog();
   if (xSemaphoreTake(radioMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
+    feedTaskWatchdog();
     // Suspendre la capture ISR et passer la radio en veille avant de reconfigurer DIO0
     enableInterrupt = false;
     radioIrqMode = RadioIrqMode::IDLE;
@@ -356,9 +358,21 @@ int RadioTransmit(SX1276 *radio, const uint8_t *data, size_t len) {
     state = radio->startTransmit(const_cast<uint8_t*>(data), len);
     if (state == RADIOLIB_ERR_NONE) {
       bool txDone = false;
-      if (txDoneSemaphore != NULL && xSemaphoreTake(txDoneSemaphore, pdMS_TO_TICKS(txTimeoutMs)) == pdTRUE) {
-        txDone = true;
-      } else {
+      if (txDoneSemaphore != NULL) {
+        // Attente découpée en tranches pour nourrir le TWDT même en SF12 (ToA long)
+        uint32_t remainingMs = txTimeoutMs;
+        while (remainingMs > 0) {
+          uint32_t sliceMs = (remainingMs > TASK_WDT_HEARTBEAT_MS) ? TASK_WDT_HEARTBEAT_MS : remainingMs;
+          if (xSemaphoreTake(txDoneSemaphore, pdMS_TO_TICKS(sliceMs)) == pdTRUE) {
+            txDone = true;
+            break;
+          }
+          feedTaskWatchdog();
+          remainingMs -= sliceMs;
+        }
+      }
+
+      if (!txDone) {
         // Failsafe SPI si l'interruption DIO0 TX_DONE a été manquée
         if (radio->getIRQFlags() & RADIOLIB_SX127X_CLEAR_IRQ_FLAG_TX_DONE) {
           txDone = true;
@@ -374,6 +388,7 @@ int RadioTransmit(SX1276 *radio, const uint8_t *data, size_t len) {
       if (txDone && finishState != RADIOLIB_ERR_NONE) {
         state = finishState;
       }
+      feedTaskWatchdog();
     } else {
       radio->standby();
     }
@@ -385,6 +400,7 @@ int RadioTransmit(SX1276 *radio, const uint8_t *data, size_t len) {
       xSemaphoreTake(rxSemaphore, 0);
     }
     RadioStartListen(radio);
+    feedTaskWatchdog();
     xSemaphoreGive(radioMutex);
   }
 

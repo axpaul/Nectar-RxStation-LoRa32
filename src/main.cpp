@@ -56,12 +56,15 @@ void setup() {
   Serial.printf("[SYSTEM] Bluetooth Serial started: '%s'\n", btName);
 #endif
 
+  esp_reset_reason_t resetReason = getBootResetReason();
+
   // Logs système sur le démarrage
   Serial.println("\n=========================================");
   Serial.printf("[SYSTEM] Firmware Version: %s\n", FW_VERSION);
   Serial.printf("[SYSTEM] Station ID (MAC): %02X:%02X:%02X:%02X:%02X:%02X\n", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   Serial.printf("[SYSTEM] Chip Model:      %s (Rev %d)\n", ESP.getChipModel(), ESP.getChipRevision());
   Serial.printf("[SYSTEM] Flash Size:      %.1f MB\n", ESP.getFlashChipSize() / (1024.0 * 1024.0));
+  Serial.printf("[SYSTEM] Reset Reason:    %s (%d)\n", getResetReasonString(resetReason), (int)resetReason);
   Serial.println("=========================================");
 
   // Configuration des bus de communication et broches E/S
@@ -110,6 +113,13 @@ void setup() {
       sdMutex == NULL || rxQueue == NULL || !tcReady) {
     Serial.println("[SYSTEM] FAILED to create FreeRTOS sync objects!");
     while (true) { delay(100); }
+  }
+
+  // Initialisation du Task Watchdog Timer matériel (après animations et init matérielle)
+  if (initHardwareWatchdog(TWDT_TIMEOUT_S)) {
+    serialLogLocked("[SYSTEM] Hardware TWDT: %us (panic=ON)\n", (unsigned)TWDT_TIMEOUT_S);
+  } else {
+    serialLogLocked("[WARNING] Failed to configure hardware TWDT!\n");
   }
 
   // Création des tâches FreeRTOS et liaison aux cœurs de l'ESP32
@@ -176,10 +186,16 @@ void vRxTelemetryTask(void *pvParameters) {
   (void)pvParameters;
   uint8_t rxBuffer[MAX_FRAME_SIZE];
 
+  if (isHardwareWatchdogEnabled()) {
+    esp_task_wdt_add(NULL);
+  }
+
   for (;;) {
-    // Attendre le signal d'interruption LoRa (DIO0) avec un timeout de 2 secondes
+    feedTaskWatchdog();
+
+    // Attendre le signal d'interruption LoRa (DIO0) avec un heartbeat TWDT
     bool packetPending = false;
-    if (xSemaphoreTake(rxSemaphore, pdMS_TO_TICKS(2000)) == pdTRUE) {
+    if (xSemaphoreTake(rxSemaphore, pdMS_TO_TICKS(TASK_WDT_HEARTBEAT_MS)) == pdTRUE) {
       packetPending = true;
     } else {
       // Timeout expiré : interroger la radio par SPI au cas où la broche DIO0 serait déconnectée
@@ -198,8 +214,17 @@ void vRxTelemetryTask(void *pvParameters) {
       int8_t snr_val = 0;
       float rxRssi = 0, rxSnr = 0;
 
-      // Prendre le mutex radio avec un timeout borné pour accès exclusif au SX1276
-      if (xSemaphoreTake(radioMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
+      // Acquisition découpée pour ne jamais affamer le TWDT pendant une TX longue (SF12)
+      bool gotMutex = false;
+      for (int attempt = 0; attempt < 3; ++attempt) {
+        if (xSemaphoreTake(radioMutex, pdMS_TO_TICKS(TASK_WDT_HEARTBEAT_MS)) == pdTRUE) {
+          gotMutex = true;
+          break;
+        }
+        feedTaskWatchdog();
+      }
+
+      if (gotMutex) {
         // Double vérification IRQ pour éliminer toute course half-duplex avec une TX concurrente
         if ((radio.getIRQFlags() & RADIOLIB_SX127X_CLEAR_IRQ_FLAG_RX_DONE) != 0) {
           len = RadioReceive(&radio, rxBuffer, MAX_FRAME_SIZE, &rxRssi, &rxSnr);
@@ -210,6 +235,7 @@ void vRxTelemetryTask(void *pvParameters) {
         }
         xSemaphoreGive(radioMutex);
       }
+      feedTaskWatchdog();
 
       // Si le paquet est valide (trame minimale de 4 octets : MAGIC, ID_MISSION, Payload Size)
       if (len >= 4) {
@@ -242,9 +268,15 @@ void vIOProcessingTask(void *pvParameters) {
   (void)pvParameters;
   LoRaPacket packet;
 
+  if (isHardwareWatchdogEnabled()) {
+    esp_task_wdt_add(NULL);
+  }
+
   for (;;) {
-    // Bloquer jusqu'à ce qu'un paquet LoRa soit disponible
-    if (xQueueReceive(rxQueue, &packet, portMAX_DELAY) == pdTRUE) {
+    feedTaskWatchdog();
+
+    // Attente bornée pour alimenter régulièrement le TWDT
+    if (xQueueReceive(rxQueue, &packet, pdMS_TO_TICKS(TASK_WDT_HEARTBEAT_MS)) == pdTRUE) {
 
       // 1. Transmission binaire NectarMC (USB et Bluetooth)
       const uint8_t* payload = &packet.data[4];
@@ -259,6 +291,7 @@ void vIOProcessingTask(void *pvParameters) {
 
         writeFrameToFile(logFileName, packet.data, packet.length, (float)packet.rssi, (float)packet.snr / 4.0f, ssid_str, packet.apid, packet.timestamp);
       }
+      feedTaskWatchdog();
     }
   }
 }
@@ -270,10 +303,16 @@ void vIOProcessingTask(void *pvParameters) {
 void vPeripheralTask(void *pvParameters) {
   (void)pvParameters;
 
+  if (isHardwareWatchdogEnabled()) {
+    esp_task_wdt_add(NULL);
+  }
+
   static unsigned long lastUpdate = 0;
   static unsigned long lastDisplayRefresh = 0;
 
   for (;;) {
+    feedTaskWatchdog();
+
     // Scruter et traiter les commandes AT provenant de l'USB et du Bluetooth
     checkSerialCommands(&radio);
 

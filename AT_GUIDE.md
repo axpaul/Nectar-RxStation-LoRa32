@@ -46,7 +46,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 ### `AT+CFG` ou `AT+STATUS`
 *   **Rôle** : Affiche un rapport complet de diagnostic de l'état actuel de la station.
 *   **Informations affichées** : 
-    *   Version du firmware et bande native.
+    *   Version du firmware, bande native, raison du dernier reboot (`Reset Reason`) et état du Watchdog matériel (`Hardware TWDT`).
     *   Paramètres LoRa actifs (Fréquence, SF, BW, Puissance TX, CRC), compteur de trames émises (`TX Frames Sent`), erreurs TX (`TX Errors`) et requêtes en file (`TX Queue Pending`).
     *   Statut matériel de la carte SD, du Bluetooth et de la mémoire heap libre (`Free Heap` / `min`).
     *   Taille de pile libre (**Stack High Water Mark**, en octets) de chaque tâche FreeRTOS (`vRxTelemetryTask`, `vTxTelecommandTask`, `vIOProcessingTask`, `vPeripheralTask`).

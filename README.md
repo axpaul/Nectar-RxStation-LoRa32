@@ -188,6 +188,7 @@ graph TD
 4. **Mutex Série (`serialMutex`)** : Empêche l'entrelacement entre les trames binaires NectarMC (`vIOProcessingTask`), les réponses AT (`vPeripheralTask`), les acquittements TX (`vTxTelecommandTask`) et les logs système.
 5. **Mutex SD (`sdMutex`)** : Protège l'accès concurrent à la carte SD entre le logging temps réel (`writeFrameToFile`, timeout court 200 ms) et les commandes `AT+LIST` / `AT+DUMP`.
 6. **Spinlock Display & Config (`dispMux`)** : Protège les variables d'affichage (`dispStatus`, `dispRssi`, `dispSnr`, `txCount`, `txErrCount`, `lastTxTimeMs`, `lastTxOk`) et la configuration active (`activeConfig`) via des sections critiques ultra-courtes sans formatage (`snprintf`).
+7. **Watchdog Matériel TWDT (`esp_task_wdt`, `10 s`, `panic=ON`)** : Initialisé en fin de `setup()`, il surveille activement les 4 tâches applicatives (`vRxTelemetryTask`, `vTxTelecommandTask`, `vIOProcessingTask`, `vPeripheralTask`) via des heartbeats de `2000 ms` et un découpage par tranches des attentes longues (`RadioTransmit` SF12, `AT+DUMP`). La raison du dernier redémarrage (`esp_reset_reason()`) est journalisée au boot et exposée dans `AT+CFG`.
 
 ### Description des Modules
 

@@ -16,20 +16,18 @@ Ce document centralise les recommandations issues de l'audit global du projet (f
 
 ## P0 — Critique / Fiabilité
 
-### 1. Watchdog matériel (`esp_task_wdt` / TWDT) & diagnostic `esp_reset_reason()`
-* **Contexte** : Dans la configuration par défaut `espressif32@^6.0.0` (ESP-IDF v4.4), `IWDT` (300 ms sur CPU0/CPU1) est actif, mais `TWDT` (5 s, `panic=y`) ne surveille que `IDLE0`. Ni `IDLE1`, ni aucune des 4 tâches applicatives (`vRxTelemetryTask`, `vTxTelecommandTask`, `vIOProcessingTask`, `vPeripheralTask`) ne sont abonnées au watchdog.
-* **Fichiers concernés** : `include/header.h`, `src/main.cpp`, `src/telecommand.cpp`, `src/radio.cpp`, `src/at_commands.cpp`
-* **Actions prévues** :
-  * Initialiser/reconfigurer le TWDT **après** l'écran de démarrage et l'init matérielle (`timeout = 10 s`, `panic = true`).
-  * Abonner les 4 tâches applicatives (ne pas abonner `loop()`, qui reste en sommeil `vTaskDelay(portMAX_DELAY)`).
-  * Remplacer les attentes `portMAX_DELAY` dans `vTxTelecommandTask` (`txQueue`) et `vIOProcessingTask` (`rxQueue`) par des battements bornés (`2000 ms`) appelant `esp_task_wdt_reset()`.
-  * Découper les attentes longues de `RadioTransmit` (`txDoneSemaphore`, ex. SF12) par tranches de `2000 ms` et alimenter le WDT dans la boucle de `AT+DUMP`.
-  * Journaliser `esp_reset_reason()` au démarrage et l'exposer dans `AT+CFG`.
-  * Conserver un garde `#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)` pour compatibilité Arduino-ESP32 2.x (IDF 4.4) et 3.x (IDF 5.x).
-* **Critères d'acceptation** :
-  * Compilation réussie en `868` et `433` sans warning.
+### 1. Watchdog matériel (`esp_task_wdt` / TWDT) & diagnostic `esp_reset_reason()` — **Terminé**
+* **Contexte** : Dans la configuration par défaut `espressif32@^6.0.0` (ESP-IDF v4.4), `IWDT` (300 ms sur CPU0/CPU1) était actif, mais `TWDT` (5 s, `panic=y`) ne surveillait que `IDLE0`. Ni `IDLE1`, ni les 4 tâches applicatives n'étaient abonnées au watchdog.
+* **Fichiers modifiés** : `include/header.h`, `src/function.cpp`, `src/main.cpp`, `src/telecommand.cpp`, `src/radio.cpp`, `src/at_commands.cpp`
+* **Implémenté** :
+  * Helpers `initHardwareWatchdog()`, `isHardwareWatchdogEnabled()`, `feedTaskWatchdog()`, `getBootResetReason()` et `getResetReasonString()` avec compatibilité IDF 4.x / 5.x (`#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)`).
+  * Initialisation du TWDT **après** les animations OLED et l'init SD/SX1276 (`TWDT_TIMEOUT_S = 10 s`, `panic = true`).
+  * Abonnement des 4 tâches applicatives (`vRxTelemetryTask`, `vTxTelecommandTask`, `vIOProcessingTask`, `vPeripheralTask`) ; `loop()` reste volontairement non abonnée.
+  * Remplacement des attentes `portMAX_DELAY` par des heartbeats bornés (`TASK_WDT_HEARTBEAT_MS = 2000 ms`), découpage par tranches de `2000 ms` dans `RadioTransmit` (sécurisé même en SF12) et les délais de répétition de `vTxTelecommandTask`, et alimentation dans `AT+DUMP` et autour de `radioMutex`.
+  * Journalisation de `esp_reset_reason()` au boot et exposition de `Reset Reason` et `Hardware TWDT` dans `AT+CFG`.
+* **Reste à valider sur matériel (HIL)** :
   * Aucun faux déclenchement TWDT pendant `AT+DUMP`, `AT+SEND` (SF7→SF12), logging SD et BT actif.
-  * Un blocage simulé d'une tâche déclenche bien un reboot propre avec cause `ESP_RST_TASK_WDT`.
+  * Test de blocage simulé confirmant un reboot propre `TASK_WDT`.
 
 ---
 

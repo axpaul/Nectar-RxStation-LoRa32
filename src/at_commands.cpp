@@ -192,11 +192,13 @@ void handleConfigCommand(const char* cmd, ResponseChannel channel, SX1276 *radio
     int val = atoi(cmd + 7);
     if (val >= TX_POWER_MIN && val <= TX_POWER_MAX) {
       int state = RADIOLIB_ERR_UNKNOWN;
+      feedTaskWatchdog();
       if (xSemaphoreTake(radioMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
         state = radio->setOutputPower((int8_t)val);
         RadioStartListen(radio);
         xSemaphoreGive(radioMutex);
       }
+      feedTaskWatchdog();
       if (state == RADIOLIB_ERR_NONE) {
         taskENTER_CRITICAL(&dispMux);
         activeConfig.txPower = (int8_t)val;
@@ -231,11 +233,13 @@ void handleConfigCommand(const char* cmd, ResponseChannel channel, SX1276 *radio
     float val = (float)atof(cmd + 8);
     if (val >= FREQ_MIN && val <= FREQ_MAX) {
       int state = RADIOLIB_ERR_UNKNOWN;
+      feedTaskWatchdog();
       if (xSemaphoreTake(radioMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
         state = radio->setFrequency(val);
         RadioStartListen(radio);
         xSemaphoreGive(radioMutex);
       }
+      feedTaskWatchdog();
       if (state == RADIOLIB_ERR_NONE) {
         taskENTER_CRITICAL(&dispMux);
         activeConfig.frequency = val;
@@ -305,11 +309,13 @@ void handleConfigCommand(const char* cmd, ResponseChannel channel, SX1276 *radio
     int val = atoi(cmd + 6);
     if (val >= 6 && val <= 12) {
       int state = RADIOLIB_ERR_UNKNOWN;
+      feedTaskWatchdog();
       if (xSemaphoreTake(radioMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
         state = radio->setSpreadingFactor((uint8_t)val);
         RadioStartListen(radio);
         xSemaphoreGive(radioMutex);
       }
+      feedTaskWatchdog();
       if (state == RADIOLIB_ERR_NONE) {
         taskENTER_CRITICAL(&dispMux);
         activeConfig.spreadingFactor = (uint8_t)val;
@@ -332,11 +338,13 @@ void handleConfigCommand(const char* cmd, ResponseChannel channel, SX1276 *radio
     float val = (float)atof(cmd + 6);
     if (val > 0.0f) {
       int state = RADIOLIB_ERR_UNKNOWN;
+      feedTaskWatchdog();
       if (xSemaphoreTake(radioMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
         state = radio->setBandwidth(val);
         RadioStartListen(radio);
         xSemaphoreGive(radioMutex);
       }
+      feedTaskWatchdog();
       if (state == RADIOLIB_ERR_NONE) {
         taskENTER_CRITICAL(&dispMux);
         activeConfig.bandwidth = val;
@@ -367,11 +375,13 @@ void handleConfigCommand(const char* cmd, ResponseChannel channel, SX1276 *radio
         bool newEnable = (enable == 1);
         bool newMode = (numArgs == 2) ? (mode == 1) : current.crcMode;
         int state = RADIOLIB_ERR_UNKNOWN;
+        feedTaskWatchdog();
         if (xSemaphoreTake(radioMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
           state = radio->setCRC(newEnable, newMode);
           RadioStartListen(radio);
           xSemaphoreGive(radioMutex);
         }
+        feedTaskWatchdog();
         if (state == RADIOLIB_ERR_NONE) {
           taskENTER_CRITICAL(&dispMux);
           activeConfig.crcEnable = newEnable;
@@ -431,6 +441,12 @@ void handleConfigCommand(const char* cmd, ResponseChannel channel, SX1276 *radio
 
     responseStream->println("--- Nectar RxStation Configuration ---");
     responseStream->printf("Firmware Version  : %s\n", FW_VERSION);
+    responseStream->printf("Reset Reason      : %s (%d)\n", getResetReasonString(getBootResetReason()), (int)getBootResetReason());
+    if (isHardwareWatchdogEnabled()) {
+      responseStream->printf("Hardware TWDT     : ON (%us, panic=ON)\n", (unsigned)TWDT_TIMEOUT_S);
+    } else {
+      responseStream->println("Hardware TWDT     : OFF");
+    }
     responseStream->printf("Native Band Limit : %d MHz\n", LORA_BAND_NATIVE);
     responseStream->printf("Allowed Range     : [%.1f - %.1f] MHz\n", FREQ_MIN, FREQ_MAX);
     responseStream->printf("Frequency (Active): %.3f MHz\n", cfg.frequency);
@@ -613,6 +629,7 @@ void handleConfigCommand(const char* cmd, ResponseChannel channel, SX1276 *radio
         }
       }
       if ((++chunks % 16) == 0) {
+        feedTaskWatchdog();
         vTaskDelay(pdMS_TO_TICKS(1));
       }
     }
