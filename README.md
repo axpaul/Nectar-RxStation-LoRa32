@@ -99,8 +99,8 @@ Pour une explication détaillée de ces deux niveaux de sécurité et un guide p
 
 Les firmwares de l'écosystème exploitent les interruptions matérielles sur la broche **DIO0** du SX1276 (signalant la fin d'une réception RX ou d'une émission TX) à l'aide de sémaphores FreeRTOS configurés avec un timeout de **2 secondes**. Leurs comportements de secours (*failsafe*) sont optimisés pour leurs rôles respectifs :
 
-1. **Failsafe par Polling SPI (RocketStation Nectar - Récepteur)** : L'objectif de la station au sol est de ne perdre aucune trame de télémétrie en vol. Si la broche physique DIO0 subit une défaillance (soudure défectueuse, bruit parasite), la tâche RX bascule automatiquement après 2 secondes sur une scrutation active du registre radio par bus SPI (`radio.checkIrq(RADIOLIB_IRQ_RX_DONE)`). Si un paquet a été reçu, il est décodé et récupéré de force.
-2. **Watchdog Thermique & Énergétique (Wasp-TX - Émetteur)** : Sur l'émetteur embarqué, la priorité est de protéger le matériel et l'autonomie. En émission LoRa, l'amplificateur RF consomme beaucoup de courant (~120 mA). Si le signal de fin d'émission sur DIO0 est manqué, le module risquerait de rester bloqué en émission continue et de surchauffer. Après 2 secondes sans interruption, le watchdog de Wasp-TX force la radio en mode veille (`radio.standby()`) pour couper l'étage de puissance RF.
+1. **Failsafe par Polling SPI (RocketStation Nectar - Récepteur)** : L'objectif de la station au sol est de ne perdre aucune trame de télémétrie en vol. Si la broche physique DIO0 subit une défaillance (soudure défectueuse, bruit parasite), la tâche RX bascule automatiquement après 2 secondes sur une scrutation active du registre radio par bus SPI (`radio.getIRQFlags() & RADIOLIB_SX127X_CLEAR_IRQ_FLAG_RX_DONE`). Si un paquet a été reçu, il est décodé et récupéré de force.
+2. **Watchdog Thermique & Énergétique (Émission TX & Wasp-TX)** : En émission LoRa, l'amplificateur RF consomme beaucoup de courant (~120 mA). Si le signal de fin d'émission sur DIO0 est manqué, le module risquerait de rester bloqué en émission continue et de surchauffer. La tâche d'émission (`vTxTelecommandTask`) utilise donc un timeout dynamique calculé à partir du Time-on-Air LoRa + marge, vérifie `TX_DONE` par SPI en secours, puis force systématiquement `finishTransmit()` / veille (`standby()`).
 
 
 ## Commandes de Configuration AT (Série / Bluetooth)
@@ -126,29 +126,35 @@ Exemple de ligne de log :
 
 ## Architecture Logicielle & Multitâche Temps Réel
 
-Le micrologiciel du récepteur est architecturé autour de l'OS temps réel **FreeRTOS** intégré au framework Arduino de l'ESP32. Il exploite les deux cœurs de la puce (Dual-Core) afin de séparer les tâches critiques (réception radio instantanée) des traitements lourds et potentiellement bloquants (écriture sur carte SD, pile Bluetooth).
+Le micrologiciel du récepteur est architecturé autour de l'OS temps réel **FreeRTOS** intégré au framework Arduino de l'ESP32. Il exploite les deux cœurs de la puce (Dual-Core) afin de séparer les tâches critiques radio (réception RX et émission TX asynchrone des télécommandes sur le Cœur 1) des traitements d'E/S et de périphériques (écriture sur carte SD, pile Bluetooth, console AT et OLED sur le Cœur 0).
 
 ```mermaid
 graph TD
-    subgraph C1["Cœur 1 — Radio Critique"]
-        ISR["ISR setFlag()"]
-        SEM(["rxSemaphore"])
-        RADIO["vRadioRxTask (Prio 3)"]
-        ISR --> SEM --> RADIO
+    subgraph C1["Cœur 1 — Radio Critique (Half-Duplex)"]
+        ISR["ISR setFlag() (RX/TX)"]
+        RXSEM(["rxSemaphore"])
+        TXSEM(["txDoneSemaphore"])
+        RADIO["vRxTelemetryTask (Prio 3)"]
+        TC["vTxTelecommandTask (Prio 2)"]
+        ISR -->|Mode RX| RXSEM --> RADIO
+        ISR -->|Mode TX| TXSEM --> TC
     end
 
     RECEIVE(["RadioReceive()"])
-    QUEUE(["rxQueue"])
+    TRANSMIT(["RadioTransmit()"])
+    RXQ(["rxQueue (10)"])
+    TXQ(["txQueue (6)"])
 
-    RADIO --> RECEIVE
-    RADIO --> QUEUE
+    RADIO --> RECEIVE --> RXQ
+    TXQ --> TC --> TRANSMIT
 
     subgraph C0["Cœur 0 — Périphériques & I/O"]
         PERIPH["vPeripheralTask (Prio 1)"]
         IO["vIOProcessingTask (Prio 1)"]
     end
 
-    QUEUE --> IO
+    RXQ --> IO
+    PERIPH -->|AT+SEND=| TXQ
 
     CHECK(["checkSerialCommands()"])
     DISPLAY(["updateDisplay()"])
@@ -162,31 +168,38 @@ graph TD
 
     SX["SX1276 (radioMutex)"]
     OLED["SSD1306 (I2C)"]
-    SD["Carte SD (HSPI)"]
-    USB["USB / Bluetooth"]
+    SD["Carte SD (HSPI / sdMutex)"]
+    USB["USB / Bluetooth (serialMutex)"]
 
     RECEIVE --> SX
+    TRANSMIT --> SX
     CHECK --> SX
     DISPLAY --> OLED
     WRITE --> SD
+    CHECK --> SD
     SEND --> USB
+    TC --> USB
 ```
 
 ### Mécanismes de synchronisation
-1. **Sémaphore Binaire (`rxSemaphore`)** : L'interruption DIO0 (`setFlag()`) libère le sémaphore depuis l'IRAM. La tâche `vRadioRxTask` (Prio 3, Cœur 1) attend ce sémaphore. Si aucun signal n'est reçu sous 2 secondes (timeout), la tâche interroge directement la radio par SPI (`checkIrq(RADIOLIB_IRQ_RX_DONE)`) afin de parer à une défaillance de la broche physique DIO0 (Failsafe par scrutation).
-2. **File d'Attente (`rxQueue`)** : Les paquets LoRa validés sont encapsulés dans une structure `LoRaPacket` et poussés dans la file. La tâche d'E/S les récupère sur le Cœur 0 de manière asynchrone.
-3. **Mutex Radio (`radioMutex`)** : Protège le bus SPI de la radio contre les accès concurrents lors de l'application de commandes AT à chaud (changement de fréquence, SF, BW, etc.) pendant la réception active.
-4. **Spinlock Display (`dispMux`)** : Protège les variables d'affichage partagées (`dispStatus`, `dispRssi`, `dispSnr`, etc.) entre le Cœur 1 (écriture par `RadioReceive`) et le Cœur 0 (lecture par `updateDisplay`) via des sections critiques `taskENTER_CRITICAL` / `taskEXIT_CRITICAL`.
+1. **Sémaphores Binaires (`rxSemaphore` / `txDoneSemaphore`)** : L'interruption DIO0 (`setFlag()`) aiguille le signal depuis l'IRAM selon `radioIrqMode`. `vRxTelemetryTask` (Prio 3, Cœur 1) attend `rxSemaphore` (timeout 2 s + secours SPI), tandis que `vTxTelecommandTask` (Prio 2, Cœur 1) attend `txDoneSemaphore` (timeout dynamique basé sur le Time-on-Air + secours SPI `TX_DONE`).
+2. **Files d'Attente (`rxQueue` / `txQueue`)** : Les paquets LoRa reçus transitent dans `rxQueue` (10 entrées) vers le Cœur 0. Les télécommandes `AT+SEND=` sont validées puis enfilées de façon non-bloquante dans `txQueue` (6 entrées) vers `vTxTelecommandTask`.
+3. **Mutex Radio (`radioMutex`)** : Protège le bus SPI du SX1276 contre les accès concurrents (RX, TX half-duplex, commandes AT radio) avec des timeouts bornés (`5000 ms`). Une double vérification du drapeau `RX_DONE` en RX élimine les fausses lectures après une émission.
+4. **Mutex Série (`serialMutex`)** : Empêche l'entrelacement entre les trames binaires NectarMC (`vIOProcessingTask`), les réponses AT (`vPeripheralTask`), les acquittements TX (`vTxTelecommandTask`) et les logs système.
+5. **Mutex SD (`sdMutex`)** : Protège l'accès concurrent à la carte SD entre le logging temps réel (`writeFrameToFile`, timeout court 200 ms) et les commandes `AT+LIST` / `AT+DUMP`.
+6. **Spinlock Display & Config (`dispMux`)** : Protège les variables d'affichage (`dispStatus`, `dispRssi`, `dispSnr`, `txCount`, `txErrCount`, `lastTxTimeMs`, `lastTxOk`) et la configuration active (`activeConfig`) via des sections critiques ultra-courtes sans formatage (`snprintf`).
+7. **Watchdog Matériel TWDT (`esp_task_wdt`, `10 s`, `panic=ON`)** : Initialisé en fin de `setup()`, il surveille activement les 4 tâches applicatives (`vRxTelemetryTask`, `vTxTelecommandTask`, `vIOProcessingTask`, `vPeripheralTask`) via des heartbeats de `2000 ms` et un découpage par tranches des attentes longues (`RadioTransmit` SF12, `AT+DUMP`). La raison du dernier redémarrage (`esp_reset_reason()`) est journalisée au boot et exposée dans `AT+CFG`.
 
 ### Description des Modules
 
-*   **[main.cpp](./src/main.cpp)** : Point d'entrée principal. Il initialise les périphériques, crée les tâches FreeRTOS épinglées sur les cœurs et cadence le rafraîchissement d'afficheur.
-*   **[radio.cpp](./src/radio.cpp)** : Initialise le module SX1276 et contient la routine de service d'interruption (ISR) ainsi que la fonction de lecture bas niveau `RadioReceive()`.
-*   **[display.cpp](./src/display.cpp)** : Gère le rendu sur l'écran OLED U8g2 (animations de démarrage, menus de télémétrie en rotation et indicateurs de batterie/Bluetooth).
-*   **[at_commands.cpp](./src/at_commands.cpp)** : Analyseur syntaxique de la console AT interactive (USB & Bluetooth SPP). Permet également la surveillance de la **pile libre (Stack High Water Mark)** de chaque tâche FreeRTOS via la commande `AT+CFG`.
-*   **[serial.cpp](./src/serial.cpp)** : Encode les trames au format binaire NectarMC (avec CRC16-CCITT) et les pousse sur la liaison série USB et Bluetooth.
-*   **[function.cpp](./src/function.cpp)** : Gère le stockage CSV sur carte SD (bus HSPI indépendant) et la sauvegarde de configuration dans la mémoire flash non-volatile (NVS).
-*   **[header.h](./include/header.h)** : Déclare les types, structures, variables globales et constantes de pinout matérielles du projet.
+*   **[main.cpp](./src/main.cpp)** : Point d'entrée principal. Initialise les périphériques, les objets de synchronisation FreeRTOS et crée les 4 tâches épinglées sur les deux cœurs.
+*   **[telecommand.cpp](./src/telecommand.cpp)** : Gère la file asynchrone `txQueue` et la tâche dédiée `vTxTelecommandTask` (Cœur 1, Prio 2) pour l'émission non-bloquante des télécommandes `NECTAR-TC-1`.
+*   **[radio.cpp](./src/radio.cpp)** : Initialise le module SX1276, gère l'ISR DIO0 unifiée (RX/TX), `RadioReceive()`, `RadioTransmit()` piloté par interruption + timeout Time-on-Air, et la copie thread-safe de configuration (`getActiveConfigSnapshot()`).
+*   **[display.cpp](./src/display.cpp)** : Gère le rendu sur l'écran OLED U8g2 (animations de démarrage, menus en rotation, retour visuel `TX OK`/`TX ERR` et indicateurs batterie/Bluetooth).
+*   **[at_commands.cpp](./src/at_commands.cpp)** : Analyseur syntaxique insensible à la casse de la console AT (USB & Bluetooth SPP), mise en file `AT+SEND=`, verrouillage `serialMutex`/`sdMutex` et surveillance exacte des piles libres (`StackType_t`) via `AT+CFG`.
+*   **[serial.cpp](./src/serial.cpp)** : Encode les trames binaires NectarMC (avec CRC16-CCITT et horodatage capturé en RX) et fournit les helpers thread-safe `serialPrintfLocked`/`serialPrintlnLocked`/`serialLogLocked`.
+*   **[function.cpp](./src/function.cpp)** : Gère le stockage CSV sur carte SD protégé par `sdMutex` (bus HSPI indépendant) et la sauvegarde NVS via snapshot de configuration.
+*   **[header.h](./include/header.h)** : Déclare les types, structures (`LoRaPacket`, `TelecommandRequest`), enums (`ResponseChannel`, `RadioIrqMode`), handles FreeRTOS et constantes matérielles du projet.
 
 ---
 

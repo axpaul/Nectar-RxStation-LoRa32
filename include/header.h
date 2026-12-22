@@ -16,10 +16,11 @@
 #define FW_VERSION "1.6.2"
 
 #include <Arduino.h>
+#include <esp_system.h>
+#include <esp_task_wdt.h>
+#include <esp_idf_version.h>
 #if __has_include(<esp_mac.h>)
 #include <esp_mac.h>
-#else
-#include <esp_system.h>
 #endif
 #include <SPI.h>
 #include <Wire.h>
@@ -81,6 +82,17 @@ extern BluetoothSerial SerialBT;
 #define TX_POWER_MAX                17
 #define DEFAULT_TX_POWER            17
 
+// Paramètres FreeRTOS des files RX/TX et du timeout d'émission
+#define RX_QUEUE_LENGTH             10
+#define TX_QUEUE_LENGTH             6
+#define TX_TIMEOUT_MIN_MS           2000UL
+#define TX_TIMEOUT_MAX_MS           15000UL
+#define TX_TIMEOUT_MARGIN_MS        1500UL
+
+// Paramètres du Watchdog matériel FreeRTOS (TWDT)
+#define TWDT_TIMEOUT_S              10U
+#define TASK_WDT_HEARTBEAT_MS       2000UL
+
 // Détermination de la bande radio native
 #ifndef LORA_BAND_NATIVE
 #define LORA_BAND_NATIVE            868
@@ -107,6 +119,18 @@ extern BluetoothSerial SerialBT;
 // ============================================================================
 #define DEFAULT_FRAME_FORMAT        2 // 0: Sans GSFLAG, 1: GS 0x3F, 2: GS 0x03, 3: GS 0x00
 
+enum class ResponseChannel : uint8_t {
+  NONE = 0,
+  USB_SERIAL = 1,
+  BLUETOOTH = 2
+};
+
+enum class RadioIrqMode : uint8_t {
+  IDLE = 0,
+  RX = 1,
+  TX = 2
+};
+
 struct LoRaConfig {
   float frequency;
   uint8_t spreadingFactor;
@@ -130,6 +154,16 @@ struct LoRaPacket {
   uint16_t id_mission;
 };
 
+// Structure encapsulant une requête de télécommande pour la tâche TX dédiée
+struct TelecommandRequest {
+  uint8_t data[MAX_FRAME_SIZE];
+  size_t length;
+  ResponseChannel source;
+  uint8_t repeatCount;
+  uint16_t repeatIntervalMs;
+  uint32_t queuedAtMs;
+};
+
 extern LoRaConfig activeConfig;
 extern ESP32Time rtc;
 extern char logFileName[32];
@@ -143,17 +177,26 @@ extern bool displayNeedsUpdate;
 
 // Handles FreeRTOS pour la synchronisation et communication multitâche
 extern SemaphoreHandle_t rxSemaphore;
+extern SemaphoreHandle_t txDoneSemaphore;
 extern SemaphoreHandle_t radioMutex;
+extern SemaphoreHandle_t serialMutex;
+extern SemaphoreHandle_t sdMutex;
 extern QueueHandle_t rxQueue;
-extern TaskHandle_t xRadioRxTaskHandle;
+extern QueueHandle_t txQueue;
+extern TaskHandle_t xRxTelemetryTaskHandle;
+extern TaskHandle_t xTxTelecommandTaskHandle;
 extern TaskHandle_t xIOProcessingTaskHandle;
 extern TaskHandle_t xPeripheralTaskHandle;
+extern portMUX_TYPE dispMux;
 
 // Variables de statistiques partagées pour l'affichage
 extern unsigned long lastTrackerPacketTime[256];
 extern uint32_t bytesReceivedThisSecond;
 extern uint32_t errCount;
 extern uint32_t txCount;
+extern uint32_t txErrCount;
+extern unsigned long lastTxTimeMs;
+extern bool lastTxOk;
 
 // ============================================================================
 // Prototypes de fonctions
@@ -170,6 +213,14 @@ static inline const char* getSsidPrefix(uint8_t type) {
 }
 
 float readBatteryVoltage();
+LoRaConfig getActiveConfigSnapshot();
+
+// Watchdog matériel FreeRTOS (TWDT) et diagnostic de redémarrage
+const char* getResetReasonString(esp_reset_reason_t reason);
+esp_reset_reason_t getBootResetReason();
+bool initHardwareWatchdog(uint32_t timeoutSec);
+bool isHardwareWatchdogEnabled();
+void feedTaskWatchdog();
 
 // Gestion de l'affichage OLED
 void ScreenText(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2);
@@ -178,7 +229,7 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio);
 // Gestion de la carte SD
 void SDCardDetection(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SPIClass* SDSPI, bool* SDCard);
 void checkSDCardSpace();
-void writeFrameToFile(const char* filepath, const uint8_t* frame, size_t length, float rssi, float snr, const char* ssid_str, uint8_t apid);
+void writeFrameToFile(const char* filepath, const uint8_t* frame, size_t length, float rssi, float snr, const char* ssid_str, uint8_t apid, uint32_t timestamp);
 
 // Gestion de la configuration non-volatile (NVS)
 void loadLoRaConfig();
@@ -192,17 +243,26 @@ int RadioTransmit(SX1276 *radio, const uint8_t *data, size_t len);
 void RadioStartListen(SX1276 *radio);
 void IRAM_ATTR setFlag(void);
 
+// Gestion des télécommandes (file asynchrone FreeRTOS)
+bool initTelecommandSystem();
+bool enqueueTelecommand(const uint8_t *data, size_t len, ResponseChannel source, uint8_t repeatCount = 1, uint16_t repeatIntervalMs = 0);
+UBaseType_t getTelecommandQueuePending();
+
 // Protocoles et communication NectarMC
 uint16_t calculate_crc16(const uint8_t *data, size_t len);
-void sendNectarFrame(const uint8_t *header_bytes, const uint8_t *payload, size_t len, int8_t rssi, int8_t snr);
+void sendNectarFrame(const uint8_t *header_bytes, const uint8_t *payload, size_t len, int8_t rssi, int8_t snr, uint32_t timestamp);
+void serialPrintfLocked(ResponseChannel ch, const char *fmt, ...);
+void serialPrintlnLocked(ResponseChannel ch, const char *msg);
+void serialLogLocked(const char *fmt, ...);
 int parseHexPayload(const char *hexStr, uint8_t *outBuf, size_t maxLen);
 
 // Commandes de configuration AT (Série / Bluetooth)
 void checkSerialCommands(SX1276 *radio);
-void handleConfigCommand(const char* cmd, Stream& responseStream, SX1276 *radio);
+void handleConfigCommand(const char* cmd, ResponseChannel channel, SX1276 *radio);
 
 // Tâches FreeRTOS (Dual-Core)
-void vRadioRxTask(void *pvParameters);
+void vRxTelemetryTask(void *pvParameters);
+void vTxTelecommandTask(void *pvParameters);
 void vIOProcessingTask(void *pvParameters);
 void vPeripheralTask(void *pvParameters);
 
