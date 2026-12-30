@@ -229,6 +229,16 @@ En ligne de commande :
 pio run -t upload
 ```
 
+### Publier une version
+
+1. Mettez à jour `FW_VERSION` dans `include/header.h` et fusionnez sur `main`.
+2. Poussez le tag correspondant : `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+La CI compile toutes les variantes, publie les binaires dans les [Releases](https://github.com/axpaul/Nectar-RxStation-LoRa32/releases) et ajoute la version à la liste du flasheur web. Un tag différent de `FW_VERSION` est refusé. Aucun binaire n'est commité : la dernière compilation de `main` apparaît aussi dans la liste, marquée « développement ».
+
+> [!NOTE]
+> Réglage à faire une seule fois : **Settings > Pages > Source = GitHub Actions**. Les versions antérieures aux Releases sont décrites dans `firmware.json` et relues depuis l'historique git.
+
 ---
 
 ## Outils de l'Écosystème NectarMC
