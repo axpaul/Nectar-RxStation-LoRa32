@@ -2,7 +2,7 @@
 
 Ce document détaille toutes les commandes AT disponibles sur le récepteur Nectar RX Station. 
 
-Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud) ou en sans-fil via la **liaison Bluetooth SPP** (nommé `Nectar-RxStation-LoRa32`).
+Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud) ou en sans-fil via la **liaison Bluetooth SPP** (nommé `Nectar-RxStation-XXXX`, où `XXXX` correspond aux 2 derniers octets de l'adresse MAC).
 
 ---
 
@@ -46,10 +46,10 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 ### `AT+CFG` ou `AT+STATUS`
 *   **Rôle** : Affiche un rapport complet de diagnostic de l'état actuel de la station.
 *   **Informations affichées** : 
-    *   Version du firmware et bande native.
-    *   Paramètres LoRa actifs (Fréquence, SF, BW, Puissance TX, CRC) et compteur de trames émises (`TX Frames Sent`).
-    *   Statut matériel de la carte SD et du Bluetooth.
-    *   Taille de pile libre (**Stack High Water Mark**) de chaque tâche FreeRTOS (`vRadioRxTask`, `vPeripheralTask`, `vIOProcessingTask`).
+    *   Version du firmware, bande native, raison du dernier reboot (`Reset Reason`) et état du Watchdog matériel (`Hardware TWDT`).
+    *   Paramètres LoRa actifs (Fréquence, SF, BW, Puissance TX, CRC), compteur de trames émises (`TX Frames Sent`), erreurs TX (`TX Errors`) et requêtes en file (`TX Queue Pending`).
+    *   Statut matériel de la carte SD, du Bluetooth et de la mémoire heap libre (`Free Heap` / `min`).
+    *   Taille de pile libre (**Stack High Water Mark**, en octets) de chaque tâche FreeRTOS (`vRxTelemetryTask`, `vTxTelecommandTask`, `vIOProcessingTask`, `vPeripheralTask`).
 *   **Format de réponse** : Un récapitulatif multiligne, terminé par `OK`.
 
 ---
@@ -123,7 +123,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
 ## 3. Émission de Télécommandes (NECTAR-TC-1)
 
 ### `AT+SEND=<hex>`
-*   **Rôle** : Décode une trame hexadécimale (typiquement une télécommande binaire **NECTAR-TC-1** issue du routeur NECTAR-MC ou de la console web) et l'émet immédiatement en LoRa via le SX1276 en half-duplex, puis repasse automatiquement en écoute RX continue.
+*   **Rôle** : Décode une trame hexadécimale (typiquement une télécommande binaire **NECTAR-TC-1** issue du routeur NECTAR-MC ou de la console web) et l'enfile de façon **non-bloquante** dans `txQueue` (6 emplacements). La tâche FreeRTOS dédiée `vTxTelecommandTask` (Cœur 1, priorité 2) l'émet en half-duplex via interruption DIO0 `TX_DONE` (timeout dynamique basé sur le Time-on-Air LoRa + secours SPI), puis repasse automatiquement en écoute RX continue et répond `OK` ou `ERROR: TX failed (<code>)` sur le canal d'origine (USB ou Bluetooth).
 *   **Format NECTAR-TC-1 attendu par les cartes bord** :
     `EB 90 | ID (2B LE: SSID<<6 | adresse) | SEQ (1B) | CODE (1B) | LEN (1B) | PARAMS (LEN B) | CRC16-CCITT (2B LE)`
 *   **Exemple** (`PING` vers `FX42`, carte adresse `1`, `SEQ=1`, `CODE=1`) :
@@ -132,7 +132,7 @@ Les commandes peuvent être envoyées via la **liaison série USB** (115200 baud
     ```
 *   **Transparence** : Les octets décodés sont émis tels quels (sans altération du CRC NECTAR-TC), garantissant la compatibilité avec le mode **EXPERT** de NECTAR-MC (trames brutes ou tests `BAD_CRC`). Les espaces dans la chaîne hexadécimale et les minuscules/majuscules sont tolérés.
 *   **Contraintes** : 1 à 255 octets (nombre pair de caractères hexadécimaux).
-*   **Format de réponse** : `OK` en cas d'émission réussie, ou `ERROR: ...`.
+*   **Format de réponse** : `OK` en cas d'émission réussie, ou `ERROR: ...` (`ERROR: TX queue full` si la file est saturée).
 
 ### `AT+TX?`
 *   **Rôle** : Renvoie le nombre cumulé de trames / télécommandes émises depuis le démarrage de la station.
@@ -217,7 +217,10 @@ Lorsqu'une commande n'a pas pu être traitée, le récepteur retourne un message
 | `ERROR: Invalid hex character` | `AT+SEND=` contient un caractère non hexadécimal (hors `0-9`, `A-F`, `a-f`, espaces). |
 | `ERROR: Odd number of hex digits` | `AT+SEND=` contient un nombre impair de chiffres hexadécimaux. |
 | `ERROR: Payload too large (max 255 bytes)` | La trame décodée dépasse la limite LoRa de 255 octets. |
-| `ERROR: TX failed (<code>)` | Échec matériel ou RadioLib lors de la transmission sur le SX1276. |
+| `ERROR: TX queue full` | La file asynchrone de télécommandes (`txQueue`) est pleine (6 requêtes en attente). |
+| `ERROR: TX failed (<code>)` | Échec matériel, timeout Time-on-Air ou erreur RadioLib lors de la transmission sur le SX1276. |
 | `ERROR: Command too long (max 539 chars)` | La ligne d'entrée dépasse la capacité sécurisée du buffer de traitement. |
+| `ERROR: Invalid filename` | Le nom de fichier fourni à `AT+DUMP=` est vide ou contient une séquence de traversée (`..`). |
 | `ERROR: File not found` | Le fichier demandé via `AT+DUMP` n'existe pas sur la carte SD. |
+| `ERROR: SD busy` | La carte SD est temporairement occupée par une autre opération protégée par `sdMutex`. |
 | `ERROR: SD card offline` | Impossible d'accéder à la liste ou au fichier car la carte SD est absente ou défectueuse. |

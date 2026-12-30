@@ -106,6 +106,10 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio) {
   float localSnr;
   bool localHasFrame;
   uint32_t localBytesReceived;
+  uint32_t localTxCount;
+  unsigned long localLastTxMs;
+  bool localLastTxOk;
+  LoRaConfig localCfg;
   static unsigned long localTrackerTimes[256];
 
   taskENTER_CRITICAL(&dispMux);
@@ -116,6 +120,10 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio) {
   localHasFrame = dispHasFrame;
   localBytesReceived = bytesReceivedThisSecond;
   bytesReceivedThisSecond = 0;
+  localTxCount = txCount;
+  localLastTxMs = lastTxTimeMs;
+  localLastTxOk = lastTxOk;
+  localCfg = activeConfig;
   memcpy(localTrackerTimes, lastTrackerPacketTime, sizeof(localTrackerTimes));
   taskEXIT_CRITICAL(&dispMux);
 
@@ -123,10 +131,15 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio) {
 
   char buf[64];
   char timeBuf[16];
-  
-  // 1. En-tête : Affichage du statut RX
-  u8g2->drawStr(0, 12, localStatus);
-  
+  unsigned long now = millis();
+
+  // 1. En-tête : Affichage du statut RX (ou retour TX bref pendant 1,5 s)
+  const char *headerStatus = localStatus;
+  if (localLastTxMs != 0 && (now - localLastTxMs) < 1500UL) {
+    headerStatus = localLastTxOk ? "TX OK" : "TX ERR";
+  }
+  u8g2->drawStr(0, 12, headerStatus);
+
   // En-tête : Affichage de l'heure
   snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d:%02d", rtc.getHour(true), rtc.getMinute(), rtc.getSecond());
   int clockWidth = u8g2->getStrWidth(timeBuf);
@@ -143,7 +156,7 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio) {
     snprintf(batBuf, sizeof(batBuf), "%.1fV", vbat);
   }
 
-  int statusWidth = u8g2->getStrWidth(localStatus);
+  int statusWidth = u8g2->getStrWidth(headerStatus);
   int availableSpace = clockX - statusWidth;
 
   // Affichage du symbole Bluetooth si connecté (prioritaire sur la tension)
@@ -204,8 +217,8 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio) {
   u8g2->setFont(u8g2_font_ncenB08_tr);
 
   // 3. Rotation des modes d'affichage OLED (4 secondes par écran)
-  if (millis() - lastModeChange >= 4000) {
-    lastModeChange = millis();
+  if (now - lastModeChange >= 4000) {
+    lastModeChange = now;
     dispMode = (dispMode + 1) % 2;
   }
 
@@ -213,16 +226,15 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio) {
   static uint32_t accumulatedBytes = 0;
   accumulatedBytes += localBytesReceived;
 
-  unsigned long elapsed = millis() - lastRateCalculation;
+  unsigned long elapsed = now - lastRateCalculation;
   if (elapsed >= 1000) {
     dataRateBps = (accumulatedBytes * 1000) / elapsed;
     accumulatedBytes = 0;
-    lastRateCalculation = millis();
+    lastRateCalculation = now;
   }
 
   // Recalcul du nombre de trackers actifs (ceux reçus durant les 10 dernières secondes)
   uint32_t tempActiveCount = 0;
-  unsigned long now = millis();
   for (int i = 0; i < 256; i++) {
     if (localTrackerTimes[i] != 0 && (now - localTrackerTimes[i] <= 10000)) {
       tempActiveCount++;
@@ -248,13 +260,22 @@ void updateDisplay(U8G2_SSD1306_128X64_NONAME_F_HW_I2C* u8g2, SX1276* radio) {
     }
     u8g2->drawStr(0, 58, buf);
   } else {
-    snprintf(buf, sizeof(buf), "LoRa @ %.3f MHz", activeConfig.frequency);
+    snprintf(buf, sizeof(buf), "LoRa @ %.3f MHz", localCfg.frequency);
     u8g2->drawStr(0, 30, buf);
 
-    snprintf(buf, sizeof(buf), "SF: %d  |  BW: %.1f kHz", activeConfig.spreadingFactor, activeConfig.bandwidth);
+    snprintf(buf, sizeof(buf), "SF: %d  |  BW: %.1f kHz", localCfg.spreadingFactor, localCfg.bandwidth);
     u8g2->drawStr(0, 44, buf);
-    
-    snprintf(buf, sizeof(buf), "Trackers: %lu  |  %lu B/s", (unsigned long)activeTrackersCount, (unsigned long)dataRateBps);
+
+    if (localTxCount > 0) {
+      snprintf(buf, sizeof(buf), "Trk:%lu TX:%lu %luB/s",
+               (unsigned long)activeTrackersCount,
+               (unsigned long)localTxCount,
+               (unsigned long)dataRateBps);
+    } else {
+      snprintf(buf, sizeof(buf), "Trackers: %lu  |  %lu B/s",
+               (unsigned long)activeTrackersCount,
+               (unsigned long)dataRateBps);
+    }
     u8g2->drawStr(0, 58, buf);
   }
 
