@@ -1,0 +1,98 @@
+{
+  "name": "nectar-rx",
+  "variants": [
+    {
+      "env": "ttgo-lora32-v21-868",
+      "board": "lora32-v21",
+      "band": "868"
+    },
+    {
+      "env": "ttgo-lora32-v21-433",
+      "board": "lora32-v21",
+      "band": "433"
+    }
+  ],
+  "archive": [
+    {
+      "version": "v1.6.2",
+      "date": "2026-07-06",
+      "commit": "ca7ecb574a9d594732d58395b691a4fcea0347f0",
+      "builds": [
+        {
+          "board": "lora32-v21",
+          "band": "868",
+          "parts": [
+            {
+              "offset": 65536,
+              "source": "docs/binaries/firmware_bluetooth_868_v1.6.2.bin"
+            }
+          ]
+        },
+        {
+          "board": "lora32-v21",
+          "band": "433",
+          "parts": [
+            {
+              "offset": 65536,
+              "source": "docs/binaries/firmware_bluetooth_433_v1.6.2.bin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v1.6.1",
+      "date": "2026-07-02",
+      "commit": "ca7ecb574a9d594732d58395b691a4fcea0347f0",
+      "builds": [
+        {
+          "board": "lora32-v21",
+          "band": "868",
+          "parts": [
+            {
+              "offset": 65536,
+              "source": "binaries/freertos/firmware_bluetooth_868_v1.6.1.bin"
+            }
+          ]
+        },
+        {
+          "board": "lora32-v21",
+          "band": "433",
+          "parts": [
+            {
+              "offset": 65536,
+              "source": "binaries/freertos/firmware_bluetooth_433_v1.6.1.bin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v1.3.1",
+      "date": "2026-06-13",
+      "commit": "ca7ecb574a9d594732d58395b691a4fcea0347f0",
+      "builds": [
+        {
+          "board": "lora32-v21",
+          "band": "868",
+          "parts": [
+            {
+              "offset": 65536,
+              "source": "docs/binaries/firmware_bluetooth_868_v1.3.1.bin"
+            }
+          ]
+        },
+        {
+          "board": "lora32-v21",
+          "band": "433",
+          "parts": [
+            {
+              "offset": 65536,
+              "source": "docs/binaries/firmware_bluetooth_433_v1.3.1.bin"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
