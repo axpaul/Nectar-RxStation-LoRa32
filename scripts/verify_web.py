@@ -22,6 +22,7 @@ SHARED_CORE_JS = [
     "SerialPortManager.js",
     "StorageManager.js",
     "TerminalView.js",
+    "theme.js",
 ]
 OPTIONAL_IDS = {
     "btn-list-sd",

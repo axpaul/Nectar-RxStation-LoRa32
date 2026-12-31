@@ -10,6 +10,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 
+  <!-- Before the stylesheets: sets the theme ahead of the first paint -->
+  <script src="js/core/theme.js"></script>
+
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/components.css">
@@ -42,7 +45,7 @@
     </div>
 
     <div class="header-right">
-      <button type="button" id="btn-theme" class="btn-topbar" aria-pressed="false" data-i18n="theme_switch_dark">Sombre</button>
+      <button type="button" id="btn-theme" class="btn-topbar" data-i18n="theme_switch_dark">Sombre</button>
       <div class="segmented-control" role="group" data-i18n-aria-label="aria_lang_selector" aria-label="Sélecteur de langue">
         <button type="button" id="btn-lang-fr" class="segmented-btn active" aria-pressed="true">FR</button>
         <button type="button" id="btn-lang-en" class="segmented-btn" aria-pressed="false">EN</button>
@@ -209,13 +212,13 @@
 
         <button type="button" id="btn-flash" class="btn btn-primary btn-full" data-i18n="flash_btn_flash">Flasher la carte (v1.6.2)</button>
 
-        <div id="flash-progress-container" class="progress-container hidden" aria-live="polite">
+        <div id="flash-progress-container" class="progress-container hidden">
           <div class="progress-bar-wrapper">
             <div id="flash-progress-bar" class="progress-bar"></div>
           </div>
           <div class="progress-text">
             <span data-i18n="flash_status_label">Statut</span> :
-            <strong id="lbl-flash-status" data-i18n="flash_status_waiting">En attente…</strong>
+            <strong id="lbl-flash-status" aria-live="polite" data-i18n="flash_status_waiting">En attente…</strong>
             (<span id="lbl-flash-percent">0%</span>)
           </div>
         </div>
@@ -311,7 +314,7 @@
     <section class="card stats-panel col-span-12">
       <div class="card-header">
         <h2 class="card-title" data-i18n="stats_title">Qualité de liaison</h2>
-        <span id="lbl-throughput" class="meta-readout" aria-live="polite">0 o/s</span>
+        <span id="lbl-throughput" class="meta-readout">0 o/s</span>
       </div>
       <div class="card-content">
         <div class="stat-grid stat-grid-4">
@@ -548,7 +551,7 @@
       <span data-i18n="footer_credit">Conçu et développé par</span>
       <a href="https://github.com/axpaul" target="_blank" rel="noopener noreferrer" class="footer-link">Paul Miailhe (axpaul)</a> ·
       <a href="https://github.com/axpaul/Nectar-RxStation-LoRa32" target="_blank" rel="noopener noreferrer" class="footer-link">Nectar RX Station</a> ·
-      <a href="https://github.com/axpaul/Wasp-TX-TTGO" target="_blank" rel="noopener noreferrer" class="footer-link">Wasp-TX</a> ·
+      <a href="https://github.com/axpaul/Wasp-TxTracker-TTGO" target="_blank" rel="noopener noreferrer" class="footer-link">Wasp-TX</a> ·
       <a href="https://mlavardin.github.io/NectarMC/" target="_blank" rel="noopener noreferrer" class="footer-link">NECTAR-MC</a>
     </p>
   </footer>
