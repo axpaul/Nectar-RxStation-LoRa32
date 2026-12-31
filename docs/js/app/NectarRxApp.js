@@ -7,6 +7,7 @@ import { I18nManager } from '../core/I18nManager.js';
 import { SerialPortManager } from '../core/SerialPortManager.js';
 import { FrameStreamParser, bytesToHex, decodeWaspPayload } from '../core/FrameDecoder.js';
 import { EspFlasher } from '../core/EspFlasher.js';
+import { FirmwarePicker } from '../core/FirmwareCatalog.js';
 import { TerminalView } from '../core/TerminalView.js';
 import { MapView } from '../core/MapView.js';
 import { StorageManager } from '../core/StorageManager.js';
@@ -71,6 +72,7 @@ class NectarRxApp {
     this.terminal = null;
     this.sdLogs = null;
     this.telecommand = null;
+    this.firmwarePicker = null;
 
     this.packetIndex = 0;
     this.crcErrorsCount = 0;
@@ -116,6 +118,14 @@ class NectarRxApp {
       translate: (key, rep) => this.i18n.t(key, rep)
     });
 
+    this.firmwarePicker = new FirmwarePicker({
+      versionSelect: this.dom.selectFlashFwVersion,
+      bandSelect: this.dom.selectBand,
+      flashButton: this.dom.btnFlash,
+      downloadLink: this.dom.linkFlashDownload,
+      translate: (key, rep) => this.i18n.t(key, rep)
+    });
+
     this.bindModuleEvents();
     this.bindDomEvents();
 
@@ -123,7 +133,7 @@ class NectarRxApp {
     this.updateThemeButton();
     this.terminal.renderHelperCommands(AT_COMMANDS_HELP, (k) => this.i18n.t(k));
     this.telecommand.refreshPreview();
-    this.updateFlashTexts();
+    this.firmwarePicker.load();
     this.updateStatusBar();
 
     setInterval(() => this.tickThroughput(), 1000);
@@ -163,6 +173,7 @@ class NectarRxApp {
       atHelperList: document.getElementById('at-helper-list'),
 
       btnFlash: document.getElementById('btn-flash'),
+      linkFlashDownload: document.getElementById('link-flash-download'),
       selectBand: document.getElementById('select-band'),
       selectFlashFwVersion: document.getElementById('select-flash-fw-version'),
       flashProgressContainer: document.getElementById('flash-progress-container'),
@@ -273,7 +284,6 @@ class NectarRxApp {
     });
 
     this.dom.btnFlash?.addEventListener('click', () => this.handleFlashFirmware());
-    this.dom.selectFlashFwVersion?.addEventListener('change', () => this.updateFlashTexts());
   }
 
   /**
@@ -408,12 +418,10 @@ class NectarRxApp {
       return;
     }
 
-    const band = this.dom.selectBand?.value || '868';
-    const fwVersion = this.dom.selectFlashFwVersion?.value || 'latest';
-    const verTag = fwVersion === 'latest' ? 'v1.6.2' : fwVersion;
-    const binUrl = `binaries/firmware_bluetooth_${band}_${verTag}.bin`;
+    const selection = this.firmwarePicker.getSelection();
+    if (!selection) return;
 
-    this.setFlasherControlsDisabled(true);
+    this.firmwarePicker.setBusy(true);
     this.dom.flashProgressContainer?.classList.remove('hidden');
     if (this.dom.lblFlashStatus) this.dom.lblFlashStatus.textContent = this.i18n.t('flash_status_connecting');
     if (this.dom.lblFlashPercent) this.dom.lblFlashPercent.textContent = '0%';
@@ -421,7 +429,7 @@ class NectarRxApp {
 
     try {
       await this.flasher.flashFiles(
-        [{ url: binUrl, address: 0x10000 }],
+        selection.segments,
         {
           onProgress: (percent, statusKey, extra) => {
             if (this.dom.lblFlashPercent) this.dom.lblFlashPercent.textContent = `${percent}%`;
@@ -439,7 +447,7 @@ class NectarRxApp {
       if (this.dom.lblFlashStatus) this.dom.lblFlashStatus.textContent = this.i18n.t('flash_status_failed');
       console.error('Flash failure:', err);
     } finally {
-      this.setFlasherControlsDisabled(false);
+      this.firmwarePicker.setBusy(false);
     }
   }
 
@@ -687,7 +695,7 @@ class NectarRxApp {
     this.tables.renderTrackers(this.activeTrackers, (k, r) => this.i18n.t(k, r));
     this.terminal.renderHelperCommands(AT_COMMANDS_HELP, (k) => this.i18n.t(k));
     this.telecommand.refreshPreview();
-    this.updateFlashTexts();
+    this.firmwarePicker.render();
     this.updateStatusBar();
     if (this.activeWaspTrackerName && this.waspTrackersData[this.activeWaspTrackerName]) {
       this.waspCockpit.render(this.waspTrackersData[this.activeWaspTrackerName], this.i18n.getLang());
@@ -751,36 +759,6 @@ class NectarRxApp {
       const tx = this.telecommand ? this.telecommand.txCount : 0;
       this.dom.statusBarMeta.textContent = `FW v1.6.2 · ${fmt} · RX ${this.packetIndex} · TX ${tx}`;
     }
-  }
-
-  /**
-   * @private
-   */
-  updateFlashTexts() {
-    const fwVersion = this.dom.selectFlashFwVersion?.value || 'latest';
-    const verStr = fwVersion === 'v1.3.1' ? 'v1.3.1' : 'v1.6.2';
-    const lang = this.i18n.getLang();
-
-    const descEl = document.querySelector('[data-i18n="flash_desc"]');
-    if (descEl) {
-      descEl.innerHTML = lang === 'fr'
-        ? `Flashez le firmware <strong>${verStr}</strong> directement par USB depuis le navigateur.`
-        : `Flash firmware <strong>${verStr}</strong> directly over USB from your browser.`;
-    }
-    if (this.dom.btnFlash) {
-      this.dom.btnFlash.textContent = lang === 'fr'
-        ? `Flasher la carte (${verStr})`
-        : `Flash board (${verStr})`;
-    }
-  }
-
-  /**
-   * @private
-   */
-  setFlasherControlsDisabled(disabled) {
-    this.setDisabled(this.dom.btnFlash, disabled);
-    this.setDisabled(this.dom.selectBand, disabled);
-    this.setDisabled(this.dom.selectFlashFwVersion, disabled);
   }
 
   /**

@@ -192,13 +192,12 @@
         <h2 class="card-title" data-i18n="flash_title">Mise à jour firmware</h2>
       </div>
       <div class="card-content">
-        <p class="description" data-i18n="flash_desc" data-i18n-html>Flashez le firmware <strong>v1.6.2</strong> directement par USB depuis le navigateur.</p>
+        <p class="description" data-i18n="flash_desc">Choisissez une version publiée, puis flashez-la par USB depuis le navigateur.</p>
 
         <div class="form-group">
           <label for="select-flash-fw-version" data-i18n="flash_version">Version du firmware</label>
           <select id="select-flash-fw-version">
-            <option value="latest" selected data-i18n="flash_version_latest">Dernière version (v1.6.2)</option>
-            <option value="v1.3.1" data-i18n="flash_version_131">Version historique (v1.3.1)</option>
+            <option value="">Chargement…</option>
           </select>
         </div>
 
@@ -210,7 +209,8 @@
           </select>
         </div>
 
-        <button type="button" id="btn-flash" class="btn btn-primary btn-full" data-i18n="flash_btn_flash">Flasher la carte (v1.6.2)</button>
+        <button type="button" id="btn-flash" class="btn btn-primary btn-full" disabled>Flasher la carte</button>
+        <a id="link-flash-download" class="description hidden" href="firmware/index.json" download data-i18n="flash_download">Télécharger ce .bin</a>
 
         <div id="flash-progress-container" class="progress-container hidden">
           <div class="progress-bar-wrapper">

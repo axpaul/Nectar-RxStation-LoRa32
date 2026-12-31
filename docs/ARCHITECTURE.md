@@ -19,6 +19,7 @@ docs/
 │   │   ├── SerialPortManager.js # Transport Web Serial + file d'attente séquentielle d'écriture
 │   │   ├── FrameDecoder.js      # CRC16-CCITT, décodage binaire NectarMC/WASP & FrameStreamParser
 │   │   ├── EspFlasher.js        # Flash USB ESP32 via esptool-js
+│   │   ├── FirmwareCatalog.js   # Liste des versions flashables (firmware/index.json)
 │   │   ├── TerminalView.js      # Console logs + aide-mémoire AT accessible
 │   │   ├── MapView.js           # Cartographie Leaflet multi-trackers
 │   │   └── StorageManager.js    # Persistance LocalStorage & IndexedDB
@@ -29,7 +30,7 @@ docs/
 │       ├── WaspCockpitView.js   # Cockpit WASP 3×3 + bandeau d'alerte APID 63 / taille 29B
 │       ├── SdLogsManager.js     # Protocole AT+LIST / AT+DUMP pour logs carte SD
 │       └── NectarRxApp.js       # Orchestrateur principal (NectarRxApp)
-├── binaries/                    # Binaires firmware précompilés
+├── firmware/                    # Généré par la CI (non versionné) : index.json + binaires de chaque version
 └── index.html                   # Structure sémantique sans style inline
 ```
 

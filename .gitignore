@@ -8,3 +8,11 @@
 .piolibdeps
 .clang_complete
 .gcc-flags.json
+
+# Firmware: published by CI (Releases + artifacts), never committed
+/dist/
+/packages/
+/docs/firmware/
+*.bin
+*.elf
+*.zip
