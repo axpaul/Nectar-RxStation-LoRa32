@@ -21,7 +21,6 @@ import { TelecommandView } from './TelecommandView.js';
 
 const STORAGE_KEYS = {
   lang: 'nectar_lang',
-  theme: 'nectar_theme',
   trackers: 'nectar_trackers_state',
   waspData: 'nectar_wasp_data',
   activeWasp: 'nectar_active_wasp_tracker'
@@ -75,7 +74,6 @@ class NectarRxApp {
     this.telecommand = null;
     this.firmwarePicker = null;
 
-    this.theme = 'light';
     this.packetIndex = 0;
     this.crcErrorsCount = 0;
     this.bytesCountThisSecond = 0;
@@ -92,7 +90,6 @@ class NectarRxApp {
    */
   init() {
     this.cacheDom();
-    this.initTheme();
 
     this.charts = new SignalChartsView({ maxPoints: 30 });
     this.tables = new TelemetryTableView();
@@ -196,41 +193,18 @@ class NectarRxApp {
   }
 
   /**
-   * Initializes light/dark theme (light by default, following NECTAR-MC).
-   * @private
-   */
-  initTheme() {
-    const saved = this.storage.getString(STORAGE_KEYS.theme, '');
-    const initial = saved === 'dark' || saved === 'light'
-      ? saved
-      : (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
-    this.setTheme(initial, false);
-  }
-
-  /**
-   * Applies and optionally persists the UI theme.
-   * @param {'light'|'dark'} theme
-   * @param {boolean} [persist=true]
-   */
-  setTheme(theme, persist = true) {
-    this.theme = theme === 'dark' ? 'dark' : 'light';
-    document.documentElement.dataset.theme = this.theme;
-    if (persist) {
-      this.storage.setString(STORAGE_KEYS.theme, this.theme);
-    }
-    this.updateThemeButton();
-  }
-
-  /**
+   * The button names the theme it switches to.
    * @private
    */
   updateThemeButton() {
     if (!this.dom.btnTheme) return;
-    const isDark = this.theme === 'dark';
+    const { isDark } = window.NectarTheme;
     this.dom.btnTheme.textContent = isDark
       ? this.i18n.t('theme_switch_light')
       : this.i18n.t('theme_switch_dark');
-    this.dom.btnTheme.setAttribute('aria-pressed', String(isDark));
+    this.dom.btnTheme.setAttribute('aria-label', isDark
+      ? this.i18n.t('aria_theme_light')
+      : this.i18n.t('aria_theme_dark'));
   }
 
   /**
@@ -271,9 +245,8 @@ class NectarRxApp {
    * @private
    */
   bindDomEvents() {
-    this.dom.btnTheme?.addEventListener('click', () => {
-      this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
-    });
+    window.addEventListener('nectar:theme', () => this.updateThemeButton());
+    this.dom.btnTheme?.addEventListener('click', () => window.NectarTheme.toggle());
 
     this.dom.btnConnect?.addEventListener('click', () => this.handleConnect());
     this.dom.btnDisconnect?.addEventListener('click', () => this.serial.disconnect());
